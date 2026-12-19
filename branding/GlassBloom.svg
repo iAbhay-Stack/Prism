@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Prism · Glass Bloom</title>
+<defs>
+  <radialGradient id="night" cx=".38" cy=".24" r=".83">
+    <stop stop-color="#142952"/><stop offset=".65" stop-color="#08152f"/><stop offset="1" stop-color="#050a1d"/>
+  </radialGradient>
+  <linearGradient id="ice" x1="0" y1=".35" x2=".88" y2=".74">
+    <stop stop-color="#98faff"/><stop offset=".31" stop-color="#2be2ff"/><stop offset=".84" stop-color="#367afa"/><stop offset="1" stop-color="#525adc"/>
+  </linearGradient>
+  <linearGradient id="sky" xlink:href="#ice">
+    <stop stop-color="#c1fbff"/><stop offset=".47" stop-color="#71c6ff"/><stop offset=".88" stop-color="#4866fc"/><stop offset="1" stop-color="#6851df"/>
+  </linearGradient>
+  <linearGradient id="iris" xlink:href="#ice">
+    <stop stop-color="#d3eeff"/><stop offset=".32" stop-color="#acacff"/><stop offset=".8" stop-color="#7754fb"/><stop offset="1" stop-color="#5128cc"/>
+  </linearGradient>
+  <linearGradient id="rim" x1=".29" y1="0" x2=".58" y2="1">
+    <stop stop-color="white"/><stop offset=".2" stop-color="#dcfaff" stop-opacity=".55"/><stop offset=".44" stop-color="#d5f7ff" stop-opacity=".18"/><stop offset=".81" stop-color="white" stop-opacity=".85"/><stop offset="1" stop-color="#cbedff" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="glint" x2=".22" y2=".87">
+    <stop stop-color="#fff" stop-opacity=".86"/><stop offset=".28" stop-color="white" stop-opacity=".1"/><stop offset=".68" stop-color="white" stop-opacity="0"/><stop offset="1" stop-color="#dffaff" stop-opacity=".68"/>
+  </linearGradient>
+  <radialGradient id="depth" cx=".26" cy=".04" r=".95">
+    <stop stop-color="white" stop-opacity=".5"/><stop offset=".37" stop-color="#82eeff" stop-opacity=".02"/><stop offset=".76" stop-color="#2234cf" stop-opacity=".31"/><stop offset="1" stop-color="#05145c" stop-opacity=".68"/>
+  </radialGradient>
+  <radialGradient id="drop" cx=".34" cy=".22" r=".9">
+    <stop stop-color="white"/><stop offset=".67" stop-color="#d2faff"/><stop offset=".94" stop-color="#87bfff"/><stop offset="1" stop-color="#f2fdff"/>
+  </radialGradient>
+  <path id="petal" d="M512 493 C398 462 321 354 353 231 C374 151 433 96 513 96 C621 96 688 198 671 297 C656 385 576 467 512 493Z"/>
+  <g id="lens">
+    <use xlink:href="#petal" fill="url(#depth)" stroke="url(#rim)" stroke-width="4"/>
+    <path fill="url(#glint)" d="M375 244 C410 75 609 56 661 233 C587 138 471 150 375 244Z"/>
+    <path fill="url(#glint)" d="M513 488 C582 432 651 349 660 249 C684 337 585 454 513 488"/>
+    <path fill="url(#rim)" opacity=".75" d="M354 283 C358 202 408 124 476 116 C402 149 383 192 354 283"/>
+    <path fill="none" stroke="url(#rim)" stroke-width="2" d="M367 249 C389 164 459 100 531 105"/>
+  </g>
+</defs>
+<rect width="1024" height="1024" fill="url(#night)"/>
+<g id="bloom">
+  <g fill-opacity=".85">
+    <use xlink:href="#petal" fill="url(#ice)"/>
+    <use xlink:href="#petal" transform="rotate(60 512 512)" fill="url(#sky)"/>
+    <use xlink:href="#petal" transform="rotate(120 512 512)" fill="url(#iris)"/>
+    <use xlink:href="#petal" transform="rotate(180 512 512)" fill="url(#iris)"/>
+    <use xlink:href="#petal" transform="rotate(240 512 512)" fill="url(#sky)"/>
+    <use xlink:href="#petal" transform="rotate(300 512 512)" fill="url(#ice)"/>
+  </g>
+  <g>
+    <use xlink:href="#lens"/>
+    <use xlink:href="#lens" transform="rotate(60 512 512)"/>
+    <use xlink:href="#lens" transform="rotate(120 512 512)"/>
+    <use xlink:href="#lens" transform="rotate(180 512 512)"/>
+    <use xlink:href="#lens" transform="rotate(240 512 512)"/>
+    <use xlink:href="#lens" transform="rotate(300 512 512)"/>
+  </g>
+  <circle cx="512" cy="512" r="57" fill="#12165c" opacity=".4"/>
+  <circle cx="512" cy="512" r="42" fill="url(#drop)" stroke="#fff" stroke-width="3"/>
+</g>
+</svg>

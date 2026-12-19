@@ -1,0 +1,29 @@
+// Run ./gradlew -I scripts/sbom.gradle :app:releaseSbom
+import groovy.json.JsonOutput
+import java.security.MessageDigest
+
+allprojects {
+    afterEvaluate { project ->
+        if (project.path == ':app') {
+            tasks.register('releaseSbom') {
+                def runtime = configurations.releaseRuntimeClasspath
+                def destination = rootProject.file('docs/release.cdx.json')
+                inputs.files(runtime)
+                outputs.file(destination)
+                doLast {
+                    def components = runtime.resolvedConfiguration.resolvedArtifacts.collect { artifact ->
+                        def id = artifact.moduleVersion.id
+                        def sha = MessageDigest.getInstance('SHA-256').digest(artifact.file.bytes).encodeHex().toString()
+                        def purl = "pkg:maven/${id.group}/${id.name}@${id.version}"
+                        def ref = purl + "#" + artifact.file.name
+                        [type:'library', 'bom-ref':ref, group:id.group, name:id.name, version:id.version,
+                         purl:purl, hashes:[[alg:'SHA-256',content:sha]]]
+                    }.sort { it['bom-ref'] }
+                    components = components.unique(false) { it['bom-ref'] }
+                    def bom = [bomFormat:'CycloneDX', specVersion:'1.5', version:1, components:components]
+                    destination.text = JsonOutput.prettyPrint(JsonOutput.toJson(bom)) + '\n'
+                }
+            }
+        }
+    }
+}

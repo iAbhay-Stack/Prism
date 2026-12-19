@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="72" android:viewportHeight="72">
+    <group android:translateX="36" android:translateY="36">
+        <path android:fillColor="#fff" android:pathData="M-5,0 A5,5 0,1 1 5,0 A5,5 0,1 1 -5,0"/>
+        <group android:rotation="0">
+            <path android:fillColor="#fff" android:pathData="M0,-8 C-4,-8 -9,-17 -9,-23 A9,9 0,0 1 9,-23 C9,-17 4,-8 0,-8 Z"/>
+        </group>
+        <group android:rotation="60">
+            <path android:fillColor="#fff" android:pathData="M0,-8 C-4,-8 -9,-17 -9,-23 A9,9 0,0 1 9,-23 C9,-17 4,-8 0,-8 Z"/>
+        </group>
+        <group android:rotation="120">
+            <path android:fillColor="#fff" android:pathData="M0,-8 C-4,-8 -9,-17 -9,-23 A9,9 0,0 1 9,-23 C9,-17 4,-8 0,-8 Z"/>
+        </group>
+        <group android:rotation="180">
+            <path android:fillColor="#fff" android:pathData="M0,-8 C-4,-8 -9,-17 -9,-23 A9,9 0,0 1 9,-23 C9,-17 4,-8 0,-8 Z"/>
+        </group>
+        <group android:rotation="240">
+            <path android:fillColor="#fff" android:pathData="M0,-8 C-4,-8 -9,-17 -9,-23 A9,9 0,0 1 9,-23 C9,-17 4,-8 0,-8 Z"/>
+        </group>
+        <group android:rotation="300">
+            <path android:fillColor="#fff" android:pathData="M0,-8 C-4,-8 -9,-17 -9,-23 A9,9 0,0 1 9,-23 C9,-17 4,-8 0,-8 Z"/>
+        </group>
+    </group>
+</vector>

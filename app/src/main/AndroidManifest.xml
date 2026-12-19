@@ -1,0 +1,41 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+ <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+ <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+ <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+ <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+ <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>
+ <uses-permission android:name="android.permission.INTERNET" tools:node="remove"/>
+ <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+ <uses-permission android:name="android.permission.WAKE_LOCK"/>
+ <application android:label="Prism" android:icon="@mipmap/prism" android:allowBackup="false" android:fullBackupContent="@xml/backup" android:dataExtractionRules="@xml/privacy" android:theme="@style/PrismTheme">
+  <provider android:name="androidx.core.content.FileProvider" android:authorities="dev.prism.archives" android:exported="false" android:grantUriPermissions="true">
+   <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/archives"/>
+  </provider>
+  <service android:name=".AudioService" android:foregroundServiceType="mediaPlayback" android:exported="false"/>
+  <provider android:name=".SharedReader" android:authorities="dev.prism.shared" android:exported="false" android:grantUriPermissions="true"/>
+  <activity android:name=".OpenActivity" android:exported="true" android:launchMode="singleTop" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout">
+   <intent-filter>
+    <action android:name="android.intent.action.VIEW"/>
+    <category android:name="android.intent.category.DEFAULT"/>
+    <data android:scheme="content"/>
+    <data android:mimeType="image/*"/>
+    <data android:mimeType="video/*"/>
+    <data android:mimeType="audio/*"/>
+    <data android:mimeType="application/pdf"/>
+   </intent-filter>
+  </activity>
+  <activity android:name=".MainActivity" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:exported="true">
+   <intent-filter>
+    <action android:name="android.intent.action.MAIN"/>
+    <category android:name="android.intent.category.LAUNCHER"/>
+   </intent-filter>
+   <intent-filter>
+    <action android:name="android.intent.action.SEND"/>
+    <category android:name="android.intent.category.DEFAULT"/>
+    <data android:mimeType="image/*"/>
+   </intent-filter>
+  </activity>
+ </application>
+</manifest>

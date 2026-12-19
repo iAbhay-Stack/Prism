@@ -1,0 +1,8 @@
+<resources>
+    <color name="bloom_navy">#08152F</color>
+    <color name="launch_surface">#F4F7FC</color>
+    <style name="PrismBase" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@drawable/launch</item>
+    </style>
+    <style name="PrismTheme" parent="PrismBase"/>
+</resources>

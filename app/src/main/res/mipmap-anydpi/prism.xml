@@ -1,0 +1,5 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/bloom_navy"/>
+    <foreground android:drawable="@mipmap/bloom_layer"/>
+    <monochrome android:drawable="@drawable/bloom_mono"/>
+</adaptive-icon>

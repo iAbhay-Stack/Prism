@@ -1,0 +1,7 @@
+<resources>
+    <style name="PrismTheme" parent="PrismBase">
+        <item name="android:windowBackground">@color/launch_surface</item>
+        <item name="android:windowSplashScreenBackground">@color/launch_surface</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/prism</item>
+    </style>
+</resources>

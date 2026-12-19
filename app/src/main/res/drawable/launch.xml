@@ -1,0 +1,7 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/launch_surface"/>
+    <item android:width="112dp" android:height="112dp" android:gravity="center">
+        <shape android:shape="oval"><solid android:color="@color/bloom_navy"/></shape>
+    </item>
+    <item android:width="160dp" android:height="160dp" android:gravity="center" android:drawable="@mipmap/bloom_layer"/>
+</layer-list>

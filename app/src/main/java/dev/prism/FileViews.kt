@@ -12,8 +12,10 @@ internal class FileViews {
     private var edits: Map<String, Item?>? = null
     private val categories = android.util.LruCache<Pair<String, FileOrder>, FolderListing>(2)
     private var searchable: List<Item>? = null
-    private var shortlist: List<Item>? = null
-    private var activity: Map<String, Long> = emptyMap()
+    private var recentRows: FolderListing? = null
+    private var ranked: List<Item>? = null
+    private var policy: DiscoveryPolicy? = null
+    private var complete = emptyList<String>()
     private var hidden = false
 
     private fun update(
@@ -22,20 +24,25 @@ internal class FileViews {
         showHidden: Boolean,
         changes: Map<String, Item?>,
     ) {
+        val volumes = pages.mapNotNull { if (it.loading || it.failed) null else it.volume }
         if (
-            hidden != showHidden ||
+            hidden != showHidden || complete != volumes ||
                 inputs.size != pages.size + 1 ||
                 inputs.first() !== media ||
                 pages.indices.any { pages[it].items !== inputs[it + 1] }
         ) {
             inputs = listOf(media) + pages.map { it.items }
             hidden = showHidden
-            shortlist = null
+            complete = volumes
+            ranked = null
+            policy = null
+            recentRows = null
             categories.evictAll()
             searchable = null
         }
         if (edits !== changes) {
             edits = changes
+            recentRows = null
             categories.evictAll()
             searchable = null
         }
@@ -74,52 +81,38 @@ internal class FileViews {
             folderListing(ordered).also { categories.put(key, it) }
         }
 
+    // One immutable, ranked inventory for the preview and all source-folder tabs.
     suspend fun recent(
         media: List<Item>,
         pages: List<CatalogPage>,
         hidden: Boolean,
         changes: Map<String, Item?>,
-        opened: Map<String, Long>,
-        all: Boolean,
-    ): List<Item> =
-        mutex.withLock {
-            update(media, pages, hidden, changes)
-            if (all)
-                return@withLock recentFiles(
-                    categoryItems(media, pages, hidden, "Recent", changes),
-                    opened,
-                )
-            // Keep a few runners-up, not a second copy of the entire inventory. Overlay
-            // additions and tombstones on this window. Refill if too many originals left.
-            val base = if (activity == opened) shortlist else null
-            val candidates =
-                base
-                    ?: recentFiles(categoryItems(media, pages, hidden, "Recent"), opened, 12).also {
-                        activity = opened
-                        shortlist = it
-                    }
-            if (changes.isEmpty()) return@withLock candidates.take(3)
-            val retained =
-                categoryItems(
-                        candidates,
-                        emptyList(),
-                        hidden,
-                        "Recent",
-                        changes.filterValues { it == null || it.folder },
-                    )
-                    .count { it.location.ifEmpty { it.uri } !in changes && it.uri !in changes }
-            if (candidates.size == 12 && retained < 3)
-                return@withLock recentFiles(
-                    categoryItems(media, pages, hidden, "Recent", changes),
-                    opened,
-                    3,
-                )
-            recentFiles(
-                categoryItems(candidates, emptyList(), hidden, "Recent", changes),
-                opened,
-                3,
-            )
+        preview: Boolean = false,
+    ): FolderListing = mutex.withLock {
+        update(media, pages, hidden, changes)
+        recentRows?.let { return@withLock if (preview) FolderListing(it.files.take(3)) else it }
+        val base = ranked ?: recentFiles(categoryItems(media, pages, hidden, "Recent"))
+            .also { ranked = it }
+        val limit = if (preview) 3 else Int.MAX_VALUE
+        // The sorted base already passed discovery. Walk only as far as the
+        // first three survivors for home, even after a whole-folder move.
+        val rows = if (changes.isEmpty()) base.take(limit) else {
+            val rules = policy ?: DiscoveryPolicy(media, pages).also { policy = it }
+            val removed = changes.keys.filterTo(hashSetOf()) { it.endsWith("/") && changes[it] == null }
+            val retained = base.asSequence().filter { file ->
+                val key = file.location.ifEmpty { file.uri }
+                key !in changes && file.uri !in changes && !removed.containsAncestor(key) &&
+                    !('|' in key && file.parent.isNotEmpty() &&
+                        runCatching { file.id.documentKey() }.getOrDefault(key) in changes)
+            }.take(limit)
+            val additions = changes.mapNotNull { (key, item) ->
+                item?.takeIf { !it.folder && !removed.containsAncestor(key) &&
+                    rules.accepts(it, hidden) && visibleLocation(key, hidden) }
+            }
+            recentFiles((additions + retained).distinctBy(Item::uri), limit)
         }
+        if (preview) FolderListing(rows) else folderListing(rows).also { recentRows = it }
+    }
 }
 
 internal suspend fun searchFiles(

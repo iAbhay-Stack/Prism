@@ -30,10 +30,12 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.*
 
 @Composable
-fun Heading(label: String, modifier: Modifier = Modifier) {
+fun Heading(label: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
     Text(
         label,
         modifier.padding(top = 16.dp, bottom = 10.dp),
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
         fontWeight = FontWeight.SemiBold,
         fontSize = 19.sp,
         letterSpacing = (-.4).sp,
@@ -202,6 +204,7 @@ fun Tile(
                         color = palette.onSurfaceVariant,
                     )
                 }
+                CardBadge(i.location)
                 if (overflow != null) OverflowButton(i, overflow)
                 else
                     Icon(
@@ -222,6 +225,7 @@ fun Tile(
                             overflow = TextOverflow.Ellipsis,
                             fontSize = 13.sp,
                         )
+                        CardBadge(i.location)
                         if (overflow != null) OverflowButton(i, overflow)
                     }
             }

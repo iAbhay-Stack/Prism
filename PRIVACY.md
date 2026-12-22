@@ -1,6 +1,6 @@
-# Privacy in Prism 1.0.0 for Android
+# Privacy in Prism 1.1.0 for Android
 
-Version code 18 · 19 December 2026
+Version code 22 · Official Release
 
 Prism works offline without an account. It does not request Android's Internet permission, display ads, include analytics or send your activity to the developer. Your files, searches, notes and playback history stay local unless you use an external provider, share or export data.
 
@@ -22,7 +22,11 @@ Recycled folders can reside in app-specific storage on the originating drive. If
 
 Android 10–12 use shared storage read permission. Later versions use optional photo, video and audio permissions with selected-media access where supported. You can authorize individual document trees in the system picker. Optional All Files Access on Android 11+ allows broader file management on shared volumes. It cannot unlock other apps' private data. Biometric, media playback service and wake lock permissions support authentication and playback. A dependency declares network state access, which can report connectivity but cannot grant Internet access.
 
-The Recent files view uses indexed modification and addition times and a bounded in-memory history of local opening actions. It excludes private Vault records. Choosing Prism in Android’s Open with menu gives a separate viewer temporary access to that file. Its PDF position or playback state may remain locally. This does not import the file to Vault or Photos.
+Recent ranks accessible files using modification and addition dates. Opening or previewing an item does not promote it. Closed Vault records, trash and temporary files stay out of discovery. Discovery uses Android media publication and accessible .nomedia markers to filter media. It never reads a messaging app’s private settings or chat database. Show hidden files does not override media suppression. Browsing an authorized directory directly may reveal files omitted from categories.
+
+The last Photos collection ID is saved in local preferences. A selected album can include a volume identifier and normalized album name or a custom album name. Older selections with a folder path migrate locally. Choosing All replaces the saved ID. With full photo and all-files access, Photos can use the shared on-device file inventory to find eligible photos and videos awaiting indexing. To distinguish removable storage, Prism checks Android volume metadata and whether USB mass storage is attached. It does not request access to USB device contents for this check.
+
+Choosing Prism in Android’s Open with menu gives a separate viewer temporary access to that file. Its PDF position or playback state may remain locally. This does not import the file to Vault or Photos.
 
 Sharing, Open with, document pickers and exports can send information to other apps or providers you choose. Their privacy policies apply. A provider can synchronize data independently. Android and your device vendor may collect their own system diagnostics according to your settings.
 

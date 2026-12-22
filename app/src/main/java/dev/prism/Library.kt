@@ -93,7 +93,7 @@ fun ContentResolver.media(checkActive: () -> Unit = {}, first: (List<Item>) -> U
                                 "relative_path",
                                 "date_added",
                             ),
-                            null,
+                            "is_pending=0" + (if (android.os.Build.VERSION.SDK_INT >= 30) " AND is_trashed=0" else ""),
                             null,
                             "date_modified DESC",
                         )
@@ -101,21 +101,24 @@ fun ContentResolver.media(checkActive: () -> Unit = {}, first: (List<Item>) -> U
                             while (c.moveToNext()) {
                                 if (size % 128 == 0) checkActive()
                                 if (size == 160) first(toList())
+                                val name = c.getString(1).orEmpty()
+                                val volume = c.getString(7).orEmpty()
+                                val location = mediaLocation(volume, c.getString(8), name)
                                 add(
                                     Item(
                                         ContentUris.withAppendedId(base, c.getLong(0)).toString(),
-                                        c.getString(1).orEmpty(),
-                                        c.getString(2).orEmpty(),
+                                        name,
+                                        mediaType(name, c.getString(2)).takeIf {
+                                            it.startsWith("image/") || it.startsWith("video/")
+                                        } ?: if (base == MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+                                            "image/*" else "video/*",
                                         if (c.isNull(3)) -1L else c.getLong(3),
-                                        c.getLong(6).takeIf { it > 0 } ?: c.getLong(4) * 1000,
+                                        c.getLong(6).takeIf { it > 0 } ?: catalogMillis(c.getLong(4), seconds = true),
                                         c.getString(5).orEmpty(),
-                                        modified = c.getLong(4) * 1000,
-                                        added = c.getLong(9) * 1000,
-                                        location =
-                                            storageKey(
-                                                c.getString(7).orEmpty(),
-                                                c.getString(8).orEmpty() + c.getString(1).orEmpty(),
-                                            ),
+                                        modified = catalogMillis(c.getLong(4), seconds = true),
+                                        added = catalogMillis(c.getLong(9), seconds = true),
+                                        location = location,
+                                        mediaVolume = if (location.isEmpty()) volume else "",
                                     )
                                 )
                             }
@@ -169,6 +172,7 @@ class Library(app: Application) : AndroidViewModel(app) {
 
     val crumbs = MutableStateFlow<List<String>>(emptyList())
     val roots = MutableStateFlow<List<Volume>>(emptyList())
+    val cards = MutableStateFlow<Set<String>>(emptySet())
     val access = MutableStateFlow(app.mediaAccess())
 
     private fun canReadAudio() =
@@ -198,6 +202,7 @@ class Library(app: Application) : AndroidViewModel(app) {
         if (!manager.value && path.firstOrNull()?.uri?.scheme == "file") browse(emptyList())
         viewModelScope.launch(Dispatchers.IO) {
             roots.value = runCatching { app.volumes() }.getOrDefault(emptyList())
+            cards.value = runCatching { app.cardVolumes() }.getOrDefault(emptySet())
             saved.value =
                 runCatching { resolver.persistedUriPermissions }
                     .getOrDefault(emptyList())

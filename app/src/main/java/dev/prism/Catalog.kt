@@ -19,6 +19,13 @@ fun storageKey(volume: String, path: String): String {
     return disk + ":" + path.trimStart('/')
 }
 
+// Missing path information is not evidence that an item lives at a volume root.
+internal fun mediaLocation(volume: String, relative: String?, name: String): String {
+    if (volume.isBlank() || relative == null || name.isBlank()) return ""
+    val dir = relative.trim('/')
+    return storageKey(volume, if (dir.isEmpty()) name else "$dir/$name")
+}
+
 fun visibleLocation(path: String, hidden: Boolean): Boolean {
     val parts = path.substringAfter(':').split('/')
     for ((index, part) in parts.withIndex()) {
@@ -48,6 +55,31 @@ private class VolumeScan(private val volume: Volume, private val hidden: Boolean
     private val pending = ArrayDeque<File>().apply { add(volume.root) }
     private val committed = ArrayList<Item>()
     private val skipped = linkedSetOf<File>()
+    private data class Batch(val stamp: Long, val files: List<Item>, val folders: List<File>)
+    private val directories = linkedMapOf<File, Batch>()
+    private var lastRevision: Int? = null
+    private var generation = 0
+
+    // Revisit only changed directories on media notifications or resume. A
+    // category switch with the same revision does not touch the filesystem.
+    suspend fun version(revision: Int): Int = lock.withLock {
+        if (revision == lastRevision) return@withLock generation
+        val dirty = hashSetOf<File>()
+        for ((dir, batch) in directories) {
+            currentCoroutineContext().ensureActive()
+            if (dir.lastModified() != batch.stamp || !dir.canRead()) dirty.add(dir)
+        }
+        if (dirty.isNotEmpty()) {
+            dirty.forEach { directories.remove(it) }
+            committed.clear()
+            pending.clear()
+            skipped.clear()
+            pending.add(volume.root)
+            generation++
+        }
+        lastRevision = revision
+        generation
+    }
 
     suspend fun run(issue: () -> Unit, add: (Item) -> Unit) =
         lock.withLock {
@@ -57,6 +89,15 @@ private class VolumeScan(private val volume: Volume, private val hidden: Boolean
             while (pending.isNotEmpty()) {
                 currentCoroutineContext().ensureActive()
                 val folder = pending.first()
+                val cached = directories[folder]
+                if (cached != null) {
+                    cached.files.forEach(add)
+                    committed.addAll(cached.files)
+                    pending.removeFirst()
+                    pending.addAll(cached.folders)
+                    continue
+                }
+                val stamp = folder.lastModified()
                 val children =
                     runCatching {
                             if (allowedPath(volume.root, folder)) folder.listFiles() else null
@@ -69,7 +110,11 @@ private class VolumeScan(private val volume: Volume, private val hidden: Boolean
                 }
                 val folders = ArrayList<File>()
                 val files = ArrayList<Item>()
+                // Record suppression before publishing any row in this directory.
+                val marker = children.firstOrNull { it.name.equals(".nomedia", true) }
+                marker?.sharedEntry(volume)?.let { files.add(it); add(it) }
                 for (f in children) {
+                    if (f === marker) continue
                     currentCoroutineContext().ensureActive()
                     if (!hidden && f.name.startsWith(".")) continue
                     val item = f.sharedEntry(volume) ?: continue
@@ -77,6 +122,7 @@ private class VolumeScan(private val volume: Volume, private val hidden: Boolean
                     files.add(item)
                     add(item)
                 }
+                directories[folder] = Batch(stamp, files, folders)
                 pending.removeFirst()
                 committed.addAll(files)
                 for (f in folders) {
@@ -129,6 +175,7 @@ private suspend fun ContentResolver.treeItems(
                     signal,
                 )
                 ?.use { c ->
+                    val rows = arrayListOf<Item>()
                     while (c.moveToNext()) {
                         currentCoroutineContext().ensureActive()
                         val id = c.getString(0) ?: continue
@@ -138,23 +185,26 @@ private suspend fun ContentResolver.treeItems(
                             if (external)
                                 storageKey(id.substringBefore(':'), id.substringAfter(':'))
                             else "$path/$name"
-                        if (!visibleLocation(key, hidden) || !visibleLocation(name, hidden)) continue
+                        if (!name.equals(".nomedia", true) &&
+                            (!visibleLocation(key, hidden) || !visibleLocation(name, hidden))) continue
                         val mime = mediaType(name, c.getString(2))
                         val folder = mime == Docs.Document.MIME_TYPE_DIR
                         if (folder) pending.add(id to key)
-                        add(
+                        rows.add(
                             Item(
                                 Docs.buildDocumentUriUsingTree(tree, id).toString(),
                                 name,
                                 mime,
                                 if (c.isNull(3)) -1 else c.getLong(3),
-                                c.getLong(4),
+                                catalogMillis(c.getLong(4)),
                                 folder = folder,
                                 location = key,
                                 parent = doc.toString(),
                             )
                         )
                     }
+                    rows.firstOrNull { it.name.equals(".nomedia", true) }?.let(add)
+                    rows.forEach { if (!it.name.equals(".nomedia", true)) add(it) }
                 } ?: issue()
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
@@ -195,7 +245,7 @@ private suspend fun ContentResolver.indexedFiles(
                 currentCoroutineContext().ensureActive()
                 val name = c.getString(1) ?: continue
                 val mime = mediaType(name, c.getString(2))
-                val key = storageKey(c.getString(5).orEmpty(), c.getString(6).orEmpty() + name)
+                val key = mediaLocation(c.getString(5).orEmpty(), c.getString(6), name)
                 if (!visibleLocation(key, hidden)) continue
                 val base =
                     when (c.getInt(7)) {
@@ -210,8 +260,9 @@ private suspend fun ContentResolver.indexedFiles(
                         name,
                         mime,
                         if (c.isNull(3)) -1 else c.getLong(3),
-                        c.getLong(4) * 1000,
-                        added = c.getLong(8) * 1000,
+                        catalogMillis(c.getLong(4), seconds = true),
+                        added = catalogMillis(c.getLong(8), seconds = true),
+                        unindexed = c.getInt(7) == 0,
                         location = key,
                     )
                 )
@@ -332,9 +383,10 @@ class CategoryIndex(
     val media = CatalogSource { signal, _, add ->
         resolver.indexedFiles(hidden, skipVisual, signal, add)
     }
+    private val scans = roots.map { VolumeScan(it, hidden) }
     val locations =
-        roots.map { volume ->
-            val scan = VolumeScan(volume, hidden)
+        roots.mapIndexed { n, volume ->
+            val scan = scans[n]
             CatalogSource(storageKey(volume.id, "").dropLast(1)) { _, issue, add ->
                 scan.run(issue, add)
             }
@@ -355,11 +407,19 @@ class CategoryIndex(
                 }
     val pages = (listOf(media) + locations).map { it.state }
 
-    suspend fun load(revisions: Flow<Int>) = coroutineScope {
+    suspend fun load(revisions: Flow<Int>, includeTrees: Boolean = true) = coroutineScope {
         // Conflate notifications while a query is in flight. They must never cancel
         // an unrelated volume or tree or reset the deadline for the current query.
         launch { revisions.conflate().collect { media.load(it) } }
-        locations.forEach { source -> launch { source.load(0) } }
+        locations.forEachIndexed { n, source ->
+            val scan = scans.getOrNull(n)
+            if (scan == null) {
+                if (includeTrees) launch { source.load(0) }
+            }
+            else launch(Dispatchers.IO) {
+                revisions.conflate().collect { revision -> source.load(scan.version(revision)) }
+            }
+        }
     }
 }
 
@@ -383,26 +443,27 @@ suspend fun categoryItems(
     val searching = category == "Search"
     // A complete direct inventory is authoritative when MediaStore lags a rename
     // or deletion. During discovery retain the permitted indexed matches.
-    val completeVolumes = if (searching) pages.mapNotNullTo(hashSetOf()) {
+    val policy = DiscoveryPolicy(photos, pages)
+    val completeVolumes = pages.mapNotNullTo(hashSetOf()) {
         if (it.loading || it.failed) null else it.volume
-    } else emptySet()
+    }
     val entries = linkedMapOf<String, Item>()
     val job = currentCoroutineContext()
     val excluded = changes.keys.filterTo(hashSetOf()) { it.endsWith("/") && changes[it] == null }
     fun put(i: Item) {
         job.ensureActive()
         if ((!searching && (i.folder || !fileCategory(i, category, false))) ||
-            !fileVisible(i, hidden)) return
+            !policy.accepts(i, hidden)) return
         val key = i.location.ifEmpty { i.uri }
         if (
             changes.containsKey(i.uri) || changes.containsKey(key) ||
                 (i.folder && "$key/" in excluded) || excluded.containsAncestor(key)
         )
             return
-        if (completeVolumes.isNotEmpty() && i.uri.startsWith("content://media/") &&
+        if ((searching || category == "Recent") && completeVolumes.isNotEmpty() && i.uri.startsWith("content://media/") &&
             key.substringBefore(':') in completeVolumes && key !in entries) return
         // Overlapping SAF trees can identify one document through different grants.
-        val identity = if (searching && '|' in key && i.parent.isNotEmpty())
+        val identity = if ('|' in key && i.parent.isNotEmpty())
             runCatching { i.id.documentKey() }.getOrDefault(key) else key
         if (identity != key && changes.containsKey(identity)) return
         val old = entries[identity]
@@ -414,54 +475,27 @@ suspend fun categoryItems(
         if (old == null || i.direct || i.parent.isNotEmpty() && !old.direct)
             entries[identity] =
                 if (i.added <= 0 && old != null && old.added > 0) i.copy(added = old.added) else i
-        else if (old.added <= 0 && i.added > 0) entries[identity] = old.copy(added = i.added)
+        else if (category == "Recent" && i.uri.startsWith("content://media/")) {
+            val now = System.currentTimeMillis()
+            entries[identity] = old.copy(
+                added = maxOf(old.added, i.added.takeIf { it <= now + 300_000 } ?: 0L),
+                modified = maxOf(old.modified, i.modified.takeIf { it <= now + 300_000 } ?: 0L),
+            )
+        } else if (old.added <= 0 && i.added > 0) entries[identity] = old.copy(added = i.added)
     }
-    if (searching) {
-        for (page in pages) if (page.volume != null) page.items.forEach(::put)
-        for (page in pages) if (page.volume == null) page.items.forEach(::put)
-        photos.forEach(::put)
-    } else {
-        photos.forEach(::put)
-        for (page in pages) page.items.forEach(::put)
-    }
+    for (page in pages) if (page.volume != null) page.items.forEach(::put)
+    for (page in pages) if (page.volume == null) page.items.forEach(::put)
+    photos.forEach(::put)
     for ((key, item) in changes) {
         if (
             item != null &&
                 (searching || !item.folder) &&
                 !excluded.containsAncestor(key) &&
                 fileCategory(item, category, false) &&
-                fileVisible(item, hidden) &&
+                policy.accepts(item, hidden) &&
                 visibleLocation(key, hidden)
         )
             entries[if (item.folder) key.trimEnd('/') else key] = item
     }
     return entries.values.distinctBy(Item::uri)
-}
-
-internal fun recentFiles(
-    items: List<Item>,
-    opened: Map<String, Long>,
-    limit: Int = Int.MAX_VALUE,
-): List<Item> {
-    fun time(i: Item) = maxOf(i.added, i.modified, opened[i.uri] ?: 0L)
-    val candidates = items.asSequence().filter { !it.folder && !reserved(it.name) && time(it) > 0 }
-    if (limit == Int.MAX_VALUE) return candidates.sortedByDescending(::time).toList()
-    if (limit <= 0) return emptyList()
-    val size = minOf(limit, items.size)
-    val times = LongArray(size)
-    val top = ArrayList<Item>(size)
-    for (i in items) {
-        if (i.folder || reserved(i.name)) continue
-        val t = time(i)
-        if (t <= 0 || (top.size == size && t <= times[size - 1])) continue
-        if (top.size == size) top.removeAt(size - 1)
-        var at = top.size
-        while (at > 0 && times[at - 1] < t) {
-            times[at] = times[at - 1]
-            at--
-        }
-        times[at] = t
-        top.add(at, i)
-    }
-    return top
 }

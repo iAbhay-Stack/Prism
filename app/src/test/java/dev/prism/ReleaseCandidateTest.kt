@@ -176,19 +176,21 @@ class ReleaseCandidateTest {
                 location = "primary:DCIM/Camera/Screenshot.png",
             )
         val j =
-            i.copy(uri = "b", name = "film.mp4", type = "video/mp4", album = "Films", modified = 1)
+            i.copy(uri = "b", name = "film.mp4", type = "video/mp4", album = "Films", modified = 1,
+                location = "primary:Movies/Films/film.mp4")
         val note = Memo("a", favorite = true, album = "Camera")
-        val counts = albumCounts(listOf(i, j), mapOf("a" to note), now, setOf("Saved empty"))
-        assertEquals(0, counts["Saved empty"])
-        assertEquals(1, counts["Camera"])
+        val counts = collections(listOf(i, j), mapOf("a" to note), setOf("Saved empty"), "All", now)
+            .associate { it.id to it.count }
+        assertEquals(0, counts["custom:Saved empty"])
+        assertEquals(1, counts["custom:Camera"])
         assertEquals(1, counts["Favorites"])
         assertEquals(1, counts["Videos"])
         assertEquals(2, counts["All"])
         val pdf = i.copy(uri = "doc", name = "paper.pdf", type = "application/pdf")
         val hidden = i.copy(name = ".trashed-17-photo.png")
         assertEquals(
-            listOf(pdf, i),
-            recentFiles(listOf(i, j, pdf, hidden), mapOf("doc" to now + 1), 2),
+            listOf(i, pdf),
+            recentFiles(listOf(pdf, j, i, hidden), 2),
         )
     }
 

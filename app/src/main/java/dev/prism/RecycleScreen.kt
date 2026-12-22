@@ -475,6 +475,12 @@ private fun BinPage(vm: Library, back: () -> Unit, confirm: (Change, List<Recove
                         } else if (items.isNotEmpty()) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("${items.size} · $total", Modifier.weight(1f))
+                                TextButton({
+                                    chosen = if (chosen.size == items.size) emptySet()
+                                        else items.mapTo(hashSetOf()) { it.key }
+                                }, enabled = !busy) {
+                                    Text(if (chosen.size == items.size) "Deselect all" else "Select all")
+                                }
                                 TextButton(
                                     { confirm(Change.Empty, items) },
                                     enabled = !busy && !unavailable,
@@ -546,6 +552,13 @@ private fun BinPage(vm: Library, back: () -> Unit, confirm: (Change, List<Recove
                             SelectionCircle(on)
                         }
                     }
+                }
+            }
+            if (items.size > 1) Box(Modifier.matchParentSize().windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+            )) {
+                FastScroll(state, headerSpace(), bottom + if (selected.isEmpty()) 16.dp else 88.dp) { n ->
+                    monthLabel(items.getOrNull((n - 1).coerceAtLeast(0))?.deleted ?: 0)
                 }
             }
             CompositionLocalProvider(LocalScene provides if (effects) scene else null) {

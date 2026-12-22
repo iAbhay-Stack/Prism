@@ -12,13 +12,13 @@ android {
         applicationId = "dev.prism"
         minSdk = 29
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.0.0"
+        versionCode = 22
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     testOptions.unitTests.isIncludeAndroidResources = true
     buildTypes {
-        debug { versionNameSuffix = "-test.3" }
+        debug { versionNameSuffix = "-debug" }
         release {
             isDebuggable = false
             isMinifyEnabled = true
@@ -36,9 +36,6 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 
-androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
-    variant.outputs.forEach { it.versionCode.set(15) }
-}
 
 dependencies {
     constraints {

@@ -32,6 +32,7 @@ import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 
 val LocalQuality = compositionLocalOf { 2 }
@@ -227,14 +228,17 @@ fun Choices(labels: List<String>, selected: String, pick: (String) -> Unit) {
 }
 
 @Composable
-fun Dock(tab: Int, pick: (Int) -> Unit) {
+internal fun dockMovement(tab: Int, reduced: Boolean) =
+    animateFloatAsState(
+        tab.toFloat(),
+        if (reduced) snap() else spring(.76f, 410f),
+        label = "destination",
+    )
+
+@Composable
+fun Dock(tab: Int, movement: State<Float>, pick: (Int) -> Unit) {
     val reduced = LocalReduce.current
-    val offset by
-        animateFloatAsState(
-            tab.toFloat(),
-            if (reduced) snap() else spring(.76f, 410f),
-            label = "destination",
-        )
+    val offset by movement
     Pane(Modifier.fillMaxWidth()) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(5.dp)) {
             val cell = maxWidth / 5
@@ -311,7 +315,6 @@ fun ActionRow(
     label: String,
     icon: ImageVector? = null,
     danger: Boolean = false,
-    count: Int? = null,
     click: () -> Unit,
 ) {
     val color = if (danger) palette.error else palette.onSurface
@@ -326,11 +329,6 @@ fun ActionRow(
     ) {
         if (icon != null) Icon(icon, null, tint = color)
         Text(label, Modifier.weight(1f), color = color, fontWeight = FontWeight.Medium)
-        if (count != null)
-            Text(
-                remember(count) { java.text.NumberFormat.getIntegerInstance().format(count) },
-                color = color.copy(.75f),
-            )
         if (!danger)
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = color.copy(.45f))
     }
@@ -436,12 +434,55 @@ fun Timeline(grouping: String, more: () -> Unit, change: (String) -> Unit) {
 }
 
 @Composable
-fun BoxScope.CollectionsPopup(
+internal fun AlbumName(
+    title: String,
+    folder: String?,
+    modifier: Modifier = Modifier,
+    weight: FontWeight = FontWeight.Medium,
+) {
+    Row(
+        modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            title, Modifier.weight(1f, fill = false),
+            fontWeight = weight, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        folder?.let { CardBadge(it) }
+    }
+}
+
+@Composable
+private fun CollectionOption(entry: CollectionRow, selected: Boolean, pick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .selectable(selected, onClick = pick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(24.dp)) {
+            if (selected) Icon(Icons.Default.Check, null, tint = palette.onSurface)
+        }
+        val folder = entry.volume?.let { "$it:" }
+        AlbumName(entry.title, folder, Modifier.weight(1f))
+        Text(
+            remember(entry.count) { java.text.NumberFormat.getIntegerInstance().format(entry.count) },
+            color = palette.onSurface.copy(.75f),
+            maxLines = 1,
+        )
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = palette.onSurface.copy(.45f))
+    }
+}
+
+@Composable
+internal fun BoxScope.CollectionsPopup(
     visible: Boolean,
     bottom: Dp,
-    media: List<Item>,
-    memos: Map<String, Memo>,
-    saved: Set<String>,
+    gallery: PhotoIndex,
     current: String,
     close: () -> Unit,
     pick: (String) -> Unit,
@@ -453,14 +494,7 @@ fun BoxScope.CollectionsPopup(
                 .clickable(interactionSource = null, indication = null, onClick = close)
         )
     val reduced = LocalReduce.current
-    val counts by
-        produceState(standardAlbums.associateWith { 0 }, media, memos, saved) {
-            value =
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    albumCounts(media, memos, saved = saved)
-                }
-        }
-    val albums = remember(counts) { counts.keys.toList() }
+    val albums = remember(gallery, current) { gallery.rows(current) }
     val pivot = TransformOrigin(.91f, 1f)
     AnimatedVisibility(
         visible,
@@ -481,20 +515,17 @@ fun BoxScope.CollectionsPopup(
             else fadeOut(tween(100)) + scaleOut(targetScale = .93f, transformOrigin = pivot),
     ) {
         Pane(Modifier.fillMaxWidth(), round = 24) {
+            val scroll = rememberLazyListState()
             LazyColumn(
                 Modifier.fillMaxWidth().background(palette.surface.copy(.3f)),
+                state = scroll,
                 contentPadding = PaddingValues(8.dp),
             ) {
-                items(albums, key = { it }) { label ->
-                    ActionRow(
-                        label,
-                        if (label == current) Icons.Default.Check else null,
-                        count = counts[label],
-                    ) {
-                        pick(label)
-                    }
+                items(albums, key = { it.id }) { entry ->
+                    CollectionOption(entry, entry.id == current) { pick(entry.id) }
                 }
             }
+            FastScroll(scroll, 8.dp, 8.dp) { initial(albums.getOrNull(it)?.title.orEmpty()) }
         }
     }
 }

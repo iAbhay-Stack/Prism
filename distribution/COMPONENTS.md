@@ -1,4 +1,4 @@
-# Release runtime inventory for Prism 1.0.0 (18)
+# Release runtime inventory for Prism 1.1.0 (22)
 
 109 resolved artifacts. See [license notices](NOTICES.md) and [CycloneDX hashes](../docs/release.cdx.json).
 

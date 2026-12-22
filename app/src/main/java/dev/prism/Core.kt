@@ -18,6 +18,8 @@ constructor(
     val parent: String = "",
     val modified: Long = time,
     val added: Long = 0,
+    val unindexed: Boolean = false,
+    val mediaVolume: String = "",
 ) {
     val screenshot
         get() =

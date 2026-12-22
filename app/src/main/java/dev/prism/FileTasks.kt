@@ -26,7 +26,7 @@ fun ContentResolver.children(parent: Uri): List<Item> {
                         name,
                         mediaType(name, mime),
                         if (c.isNull(3)) -1L else c.getLong(3),
-                        c.getLong(4),
+                        catalogMillis(c.getLong(4)),
                         folder = mime == Docs.Document.MIME_TYPE_DIR,
                         parent = parent.toString(),
                         location =

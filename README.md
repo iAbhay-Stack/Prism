@@ -4,7 +4,10 @@
 
 Browse photos, manage files, play media and read PDFs on Android 10 and later. Prism works with local storage, needs no account and has no ads or subscription.
 
-**Prism 1.0.0 · Android version code 18**
+**Prism 1.1.0 - Official Release · Android version code 22**
+
+Download the official signed APK from [GitHub Releases](https://github.com/iAbhay-Stack/Prism/releases/tag/v1.1.0).
+
 This source tree builds an unsigned release. Only install an official signed package from a trusted source. Read the [installation guide](INSTALL.txt) before updating. GitHub source archives contain code.
 
 [Build notes](BUILDING.md) · [Contributing](CONTRIBUTING.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md)
@@ -23,9 +26,12 @@ If Android blocks installation, stop and keep your current app and data. Leave P
 
 <img src="docs/screenshots/Folder.png" width="215" alt="Files in a folder"> <img src="docs/screenshots/Collections.png" width="215" alt="Photo collections"> <img src="docs/screenshots/Bin.png" width="215" alt="Recycle Bin">
 
-These host-rendered previews use synthetic files. See also the [Setup screen](docs/screenshots/SetupDark.png).
+These Code 18 host-rendered previews use synthetic files. See also the [Setup screen](docs/screenshots/SetupDark.png).
 
-- Browse photos and videos, select a range, play media and view PDFs.
+- Browse photos and videos, select a range, play media and view PDFs. Photos remembers your last collection. Use the circle at a date heading to select or clear that group, including offscreen items.
+- Scroll a long collection to reveal the right-edge handle, then drag it to jump. The label follows the current sort. An outlined card identifies recognized SD volumes.
+- Open Files → See all for date groups and folder filters. Recent follows additions and changes. Opening an older file leaves its rank alone.
+- Discovery respects media suppression markers while keeping eligible documents available. Manual folder browsing remains available within Android permissions.
 - Use Search or Files → File options → Search all files to find accessible documents, folders, media and archives by filename, fragment or extension. Searching from a folder in the All view includes its subfolders.
 - Enable Show hidden files in Settings → Files to include eligible hidden folders in browsing, search and Move or Copy destinations.
 - Undo recoverable deletion or restore from the Recycle Bin where supported. Verify important copies before removing originals. Keep backups independent of your phone.

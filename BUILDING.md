@@ -1,6 +1,6 @@
 # Source and build notes
 
-The application and Gradle inputs correspond to Prism 1.0.0 (18). The release build uses JDK 21, Android SDK platform 35, Android Gradle plugin 8.9.2, Kotlin 2.1.20 and Gradle 8.11.1. Android 10 is the minimum. The debug variant has a separate test version and normally uses a different signing key.
+The application and Gradle inputs correspond to Prism 1.1.0 (22). The release build uses JDK 21, Android SDK platform 35, Android Gradle plugin 8.9.2, Kotlin 2.1.20 and Gradle 8.11.1. Android 10 is the minimum. The debug variant has a separate test version and normally uses a different signing key.
 
 ## Before building
 
@@ -25,3 +25,15 @@ The historical pins are preserved for source review. Review the wrapper, plugins
     On Linux or macOS use ./gradlew with the same tasks. The debug APK normally appears in app/build/outputs/apk/debug/. Use an isolated emulator or a spare phone without a production installation.
 3. Run device checks only with disposable data and granted permissions. Record Android version, storage provider and actual observations. Two Windows host cases involving FileProvider path separators and symbolic links need a compatible test environment.
 4. For an unsigned release build the task is :app:assembleRelease. Its usual output is app/build/outputs/apk/release/app-release-unsigned.apk. A local build cannot replace a production installation without the matching signing identity.
+
+## Candidate verification
+
+For a machine with the pinned dependencies, run the two host suites separately. The Compose category navigation test has occasionally timed out under load. Use one worker per suite, and keep the APK and lint tasks separate from the host runs. For Linux checkouts without an executable wrapper bit use Bash. On Windows use gradlew.bat.
+
+```bash
+bash gradlew --no-build-cache --max-workers=1 -Pkotlin.compiler.execution.strategy=in-process :app:testDebugUnitTest
+bash gradlew --no-build-cache --max-workers=1 -Pkotlin.compiler.execution.strategy=in-process :app:testReleaseUnitTest
+bash gradlew --no-build-cache --continue :app:assembleRelease :app:lintDebug :app:lintRelease :app:assembleDebugAndroidTest
+```
+
+The Android test APK only compiles the device checks. Read the [candidate limitations](docs/KNOWN_LIMITATIONS.md) and [device checklist](docs/DEVICE_TEST_CHECKLIST.md). Keep signing credentials offline. The release APK intended for local signing is app/build/outputs/apk/release/app-release-unsigned.apk.

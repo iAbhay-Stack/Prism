@@ -27,13 +27,12 @@ class FileViewsTest {
         val files = List(100, ::file)
         val pages = listOf(CatalogPage(files, false))
         val changes = linkedMapOf<String, Item?>()
-        val opens = mapOf(files.first().uri to 500L)
         suspend fun compare() {
-            val actual = views.recent(emptyList(), pages, false, changes.toMap(), opens, false)
+            val actual = views.recent(emptyList(), pages, false, changes.toMap(), preview = true).files
             val all =
-                recentFiles(categoryItems(emptyList(), pages, false, "Recent", changes), opens)
+                recentFiles(categoryItems(emptyList(), pages, false, "Recent", changes))
             assertEquals(all.take(3), actual)
-            assertEquals(all, views.recent(emptyList(), pages, false, changes.toMap(), opens, true))
+            assertEquals(all, views.recent(emptyList(), pages, false, changes.toMap()).files)
         }
         compare()
         val fresh = file(200)
@@ -76,7 +75,6 @@ class FileViewsTest {
                 assertEquals(1000, rows.size)
             }
         }
-        val opens = emptyMap<String, Long>()
         val updates = List(10) { file(10000 + it) }
         val oldRecent = measureNanoTime {
             for (item in updates) assertEquals(
@@ -89,18 +87,17 @@ class FileViewsTest {
                             "Recent",
                             mapOf(item.location to item),
                         ),
-                        opens,
                         3,
                     )
                     .first(),
             )
         }
-        views.recent(emptyList(), pages, false, emptyMap(), opens, false)
+        views.recent(emptyList(), pages, false, emptyMap(), preview = true).files
         val newRecent = measureNanoTime {
             for (item in updates) assertEquals(
                 item,
                 views
-                    .recent(emptyList(), pages, false, mapOf(item.location to item), opens, false)
+                    .recent(emptyList(), pages, false, mapOf(item.location to item), preview = true).files
                     .first(),
             )
         }

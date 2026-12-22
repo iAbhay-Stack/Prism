@@ -608,6 +608,22 @@ class VisualTest {
         }
     }
 
+    // The outgoing header and lazy grid can stay in the semantics tree while the
+    // next tab's asynchronous rows are being measured. Wait for a scrollable grid,
+    // without assuming its position or scrolling it into place.
+    private fun openPopulatedTab(label: String) {
+        val tab = hasText(label) and isSelectable()
+        rule.onNode(tab).performClick()
+        pumpUntil {
+            rule.onAllNodes(tab and isSelected()).fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().any {
+                    it.config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange]
+                        .maxValue() > 0f
+                }
+        }
+        rule.onNode(tab).assertIsSelected()
+    }
+
     @Test
     fun scrollingSections() {
         val vm = androidx.lifecycle.ViewModelProvider(rule.activity)[Library::class.java]
@@ -624,7 +640,7 @@ class VisualTest {
             }
         vm.photos.value = rows
         for (label in listOf("Space", "Clean", "Search")) {
-            rule.onAllNodesWithText(label).onLast().performClick()
+            openPopulatedTab(label)
             rule.waitUntil(10000) {
                 rule.onAllNodesWithText("Screenshot-0.dat").fetchSemanticsNodes().isNotEmpty() ||
                     rule.onAllNodesWithText("Screenshots · 80").fetchSemanticsNodes().isNotEmpty()
@@ -1651,10 +1667,13 @@ class VisualTest {
         }
         rule.waitForIdle()
         rule.onNodeWithContentDescription("Back").assertDoesNotExist()
-        grid.performScrollToIndex(500)
-        rule.onNodeWithText("Space").performClick()
-        rule.onAllNodesWithText("Search").onLast().performClick()
-        rule.onNodeWithText("Screenshot-499.dat").assertExists()
+        repeat(4) {
+            grid.performScrollToIndex(500)
+            rule.onNodeWithText("Screenshot-499.dat").assertExists()
+            openPopulatedTab("Space")
+            openPopulatedTab("Search")
+            rule.onNodeWithText("Screenshot-499.dat").assertExists()
+        }
         Assert.assertEquals(before, vm.revision.value)
     }
 
@@ -1735,8 +1754,10 @@ class VisualTest {
         val items =
             vm.photos.value.mapIndexed { n, item ->
                 val name = names[n / 2]
-                item.copy(album = name, location = "external_primary:Pictures/$name/${item.name}")
+                val volume = if (name == "Garden") "abcd-1234" else "external_primary"
+                item.copy(album = name, location = "$volume:Pictures/$name/${item.name}")
             }
+        vm.cards.value = setOf("abcd-1234")
         vm.photos.value = items
         kotlinx.coroutines.runBlocking {
             for ((n, i) in items.withIndex()) vm.notes.save(Memo(i.uri, album = names[n / 2]))
@@ -1753,8 +1774,16 @@ class VisualTest {
         rule.onNodeWithText("Move").performClick()
         waitText("Browse folders")
         waitText("Family")
+        fun checkDestinations() {
+            rule.onNode(hasText("Garden") and hasContentDescription("SD card")).assertIsDisplayed()
+            rule.onNode(hasText("Family") and hasContentDescription("SD card")).assertDoesNotExist()
+            for (raw in listOf("external_primary", "Internal storage", "abcd-1234", "Pictures"))
+                rule.onAllNodesWithText(raw, substring = true).assertCountEquals(0)
+        }
+        checkDestinations()
         shot("AlbumMove" + suffix, true)
         rule.onNodeWithText("Copy").performClick()
+        checkDestinations()
         rule.onNodeWithText("Browse folders").performClick()
         waitText("Choose storage with Android")
         rule.onNodeWithText("Copy Here").assertIsNotEnabled()
@@ -1950,5 +1979,146 @@ class VisualTest {
         rule.onNodeWithText("OK").performClick()
         rule.onNodeWithContentDescription("Back").assertExists()
         Assert.assertEquals(rows, vm.files.value)
+    }
+    @Test
+    fun quickGroupAndScroll() {
+        photoRows(120)
+        val group = rule.onNode(hasContentDescription("Select group ", substring = true))
+        group.assertIsOff().performClick()
+        rule.onNodeWithText("120 selected").assertExists()
+        group.assertIsOn()
+        rule.onNodeWithContentDescription("Select Glide-0.png").performClick()
+        rule.onNodeWithText("119 selected").assertExists()
+        group.performClick()
+        rule.onNodeWithText("120 selected").assertExists()
+        group.performClick()
+        rule.onNodeWithContentDescription("Cancel selection").assertDoesNotExist()
+        val grid = rule.onAllNodes(hasScrollToIndexAction()).onFirst()
+        val handle = rule.onNodeWithContentDescription("Fast scroll")
+        handle.assertDoesNotExist()
+        grid.performTouchInput { swipeUp(durationMillis = 600) }
+        handle.assertExists()
+        shot("PhotoHandle")
+        handle.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 1800f))
+            up()
+        }
+        rule.onNodeWithContentDescription("Glide-119.png").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Cancel selection").assertDoesNotExist()
+        handle.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(0f) }
+        rule.onNodeWithContentDescription("Glide-0.png").assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(SCROLL_HOLD + 500)
+        handle.assertDoesNotExist()
+        photoRows(1)
+        grid.performTouchInput { swipeUp() }
+        handle.assertDoesNotExist()
+    }
+
+    @Test
+    fun duplicateCameraFoldersHaveIndependentSelections() {
+        photoRows(3)
+        val vm = androidx.lifecycle.ViewModelProvider(rule.activity)[Library::class.java]
+        val prefs = rule.activity.settings
+        try {
+            val folders = listOf("external_primary:Pictures/Camera", "abcd-1234:DCIM/Camera",
+                "external_primary:DCIM/camera")
+            vm.photos.value = vm.photos.value.mapIndexed { i, row ->
+                row.copy(location = folders[i] + "/" + row.name, album = folders[i])
+            }
+            vm.cards.value = setOf("abcd-1234")
+            val more = rule.onNodeWithContentDescription("More collections")
+            more.performClick()
+            val card = hasText("Camera") and hasContentDescription("SD card")
+            val phone = hasText("Camera") and hasClickAction() and !hasContentDescription("SD card")
+            pumpUntil { rule.onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
+            rule.onAllNodesWithText("Camera").assertCountEquals(2)
+            rule.onNode(phone).assertIsNotSelected()
+            rule.onNode(card).assertIsNotSelected().performClick()
+            pumpUntil { rule.onAllNodesWithContentDescription("Clear collection").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithContentDescription("Glide-1.png").assertIsDisplayed()
+            rule.onNodeWithContentDescription("Glide-0.png").assertDoesNotExist()
+            more.performClick()
+            rule.onNode(card).assertIsSelected()
+            shot("AlbumChoices")
+            rule.onNode(phone).assertIsNotSelected().performClick()
+            pumpUntil { rule.onAllNodesWithContentDescription("Glide-0.png").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithContentDescription("Glide-1.png").assertDoesNotExist()
+            rule.onNodeWithContentDescription("Glide-2.png").assertIsDisplayed()
+            more.performClick()
+            rule.onNode(phone and hasText("2")).assertIsSelected()
+            rule.onNode(card and hasText("1")).assertIsNotSelected()
+            shot("GroupedCamera")
+            rule.onNode(phone).performClick()
+            rule.onNodeWithContentDescription("Clear collection").performClick()
+        } finally {
+            kotlinx.coroutines.runBlocking { prefs.edit { it.remove(collectionKey) } }
+        }
+    }
+
+    @Test
+    fun matchingDestinationsRequireExplicitFolderChoice() {
+        photoRows(5)
+        val vm = androidx.lifecycle.ViewModelProvider(rule.activity)[Library::class.java]
+        val rows = vm.photos.value.mapIndexed { i, row ->
+            val parent = listOf("Pictures/Camera", "DCIM/camera", "Backup/CAMERA", "DCIM/Camera", "Download/Trip")[i]
+            val volume = if (i == 3) "abcd-1234" else "external_primary"
+            row.copy(location = "$volume:$parent/" + row.name)
+        }
+        vm.cards.value = setOf("abcd-1234")
+        vm.photos.value = rows
+        rule.runOnIdle { vm.actions.show(rows.takeLast(1), true) }
+        for (mode in listOf("Move", "Copy")) {
+            rule.onNodeWithText(mode).performClick()
+            val phone = hasText("Camera") and hasText("3 photos") and !hasContentDescription("SD card")
+            pumpUntil { rule.onAllNodes(phone).fetchSemanticsNodes().isNotEmpty() }
+            rule.onAllNodesWithText("Camera").assertCountEquals(2)
+            rule.onNode(hasText("Camera") and hasText("1 photo") and hasContentDescription("SD card"))
+                .assertIsDisplayed()
+            for (raw in listOf("external_primary", "abcd-1234", "DCIM", "Pictures", "Backup"))
+                rule.onAllNodesWithText(raw, substring = true).assertCountEquals(0)
+            shot("Camera" + mode, true)
+            rule.onNode(phone).performClick()
+            waitText("Choose Camera folder")
+            val confirm = rule.onNodeWithText("$mode here")
+            confirm.assertIsNotEnabled()
+            val pictures = rule.onNodeWithText("Internal storage › Pictures › Camera")
+            val dcim = rule.onNodeWithText("Internal storage › DCIM › camera")
+            rule.onNodeWithText("Internal storage › Backup › CAMERA").assertIsNotSelected()
+            pictures.assertIsNotSelected().performClick().assertIsSelected()
+            confirm.assertIsEnabled()
+            dcim.performClick().assertIsSelected()
+            pictures.assertIsNotSelected()
+            rule.onNodeWithText("Cancel").performClick()
+            Assert.assertNull(vm.actions.progress.value)
+            Assert.assertEquals(rows, vm.photos.value)
+        }
+        rule.onNodeWithContentDescription("Close album picker").performClick()
+    }
+
+    @Test
+    fun rememberCameraAndCheckmark() {
+        photoRows(3)
+        val vm = androidx.lifecycle.ViewModelProvider(rule.activity)[Library::class.java]
+        val prefs = rule.activity.settings
+        try {
+            vm.photos.value = vm.photos.value.mapIndexed { i, row ->
+                row.copy(location = "external_primary:DCIM/" +
+                    (if (i == 0) "Camera" else "Trips") + "/" + row.name, album = if (i == 0) "Camera" else "Trips")
+            }
+            rule.onNodeWithContentDescription("More collections").performClick()
+            waitText("Camera")
+            rule.onNodeWithText("Camera").performClick()
+            pumpUntil { rule.onAllNodesWithContentDescription("Clear collection").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithContentDescription("Glide-1.png").assertDoesNotExist()
+            rule.onNodeWithText("Files").performClick()
+            rule.onAllNodesWithText("Photos").onLast().performClick()
+            waitText("Camera")
+            val key = kotlinx.coroutines.runBlocking { prefs.data.first()[collectionKey] }
+            Assert.assertEquals("album:external_primary:camera", key)
+            rule.onNodeWithContentDescription("Clear collection").performClick()
+        } finally {
+            kotlinx.coroutines.runBlocking { prefs.edit { it.remove(collectionKey) } }
+        }
     }
 }

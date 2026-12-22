@@ -207,7 +207,8 @@ fun Vault(
         }
     Dialog(close, DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
         Pane(scene = null) {
-            LazyColumn(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val scroll = rememberLazyListState()
+            LazyColumn(Modifier.padding(22.dp), state = scroll, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Lock, null, tint = palette.primary)
@@ -262,6 +263,10 @@ fun Vault(
                         save.launch("Export.bin")
                     }
                 }
+            }
+            val count = entries?.size ?: 0
+            if (count > 1) FastScroll(scroll, 22.dp, 22.dp) {
+                "${it.coerceIn(1, count)} of $count"
             }
         }
     }

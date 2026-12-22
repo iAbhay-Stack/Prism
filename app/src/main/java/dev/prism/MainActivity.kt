@@ -132,7 +132,10 @@ fun Home(vm: Library) {
     val operation by vm.actions.request.collectAsStateWithLifecycle()
     val copies by vm.copies.collectAsStateWithLifecycle()
     val msg by vm.message.collectAsStateWithLifecycle()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    // Capture the destination once. Nested lazy layouts can otherwise read the next
+    // tab together with the outgoing tab's still-loading groups and clamp its scroll.
+    val tab = selectedTab
     var options by rememberSaveable { mutableStateOf(false) }
     var vault by remember { mutableStateOf(false) }
     val playback = remember { PlaybackRequest() }
@@ -200,10 +203,14 @@ fun Home(vm: Library) {
         onDispose {}
     }
     var query by rememberSaveable { mutableStateOf("") }
-    var filter by rememberSaveable { mutableStateOf("All") }
+    var filter by remember { mutableStateOf(savedCollection(prefs)) }
+    fun chooseCollection(id: String) {
+        filter = id
+        scope.launch { ctx.settings.edit { it[collectionKey] = id } }
+    }
     val sort = FileOrder.read(prefs, tab == 1 && category == "Recent")
     var mkdir by remember { mutableStateOf(false) }
-    LaunchedEffect(tab, options, filter) {
+    LaunchedEffect(tab, options, filter, category, query, folderSearch) {
         fileMenu = null
         stopSelection()
     }
@@ -236,12 +243,19 @@ fun Home(vm: Library) {
     // Category, gallery and Space screens never need to combine the open
     // directory with the media library. Filter and de-duplicate off the UI thread.
     val roots by vm.roots.collectAsStateWithLifecycle()
+    val cards by vm.cards.collectAsStateWithLifecycle()
     val saved by vm.saved.collectAsStateWithLifecycle()
-    val browsing = tab == 1 && hub.isNotEmpty()
-    val filesHome = tab == 1 && !browsing && crumbs.isEmpty()
-    val openedTimes = remember {
-        java.util.Collections.synchronizedMap(linkedMapOf<String, Long>())
+    // Migrate only the previous path ID, without overwriting a new user choice.
+    LaunchedEffect(Unit) {
+        val old = prefs[collectionKey]
+        if (old?.startsWith("folder:") == true) ctx.settings.edit {
+            if (it[collectionKey] == old) it[collectionKey] = savedCollection(it)
+        }
     }
+    // The same URI can be the only row on both sides of category navigation.
+    // Lazy item lambdas must observe the destination even when the list is equal.
+    val browsing by rememberUpdatedState(tab == 1 && hub.isNotEmpty())
+    val filesHome by rememberUpdatedState(tab == 1 && !browsing && crumbs.isEmpty())
     // Expand the index only the first time hidden paths are requested.
     // Subsequent toggles re-filter cached pages, including transfer edits.
     var expanded by remember { mutableStateOf(hidden) }
@@ -285,46 +299,79 @@ fun Home(vm: Library) {
     val searching = tab == 4 && query.isNotBlank()
     val recursive = tab == 1 && !browsing && !filesHome &&
         category == "All" && folderSearch.isNotBlank()
-    val needsCatalog = browsing || filesHome || searching || recursive
+    val folderCategory = tab == 1 && !browsing && !filesHome && category != "All" && category != "Favorites"
+    val datedFiles = tab == 1 && (hub == "Recent" || folderCategory && category == "Recent")
+    val needsCatalog = browsing || filesHome || searching || recursive || folderCategory
     val pages =
         if (needsCatalog) index.pages.map { it.collectAsStateWithLifecycle().value }
         else emptyList()
-    LaunchedEffect(index, needsCatalog, options) {
-        if (needsCatalog && !options) {
+    // Reuse the same cached volume scans as Files. Never widen limited photo access
+    // through directory grants, or walk unrelated SAF trees for the Photos screen.
+    val supplement = manager && access == LibraryAccess.Full && roots.isNotEmpty()
+    val scanPhotos = supplement && tab == 0
+    LaunchedEffect(index, needsCatalog, scanPhotos, options) {
+        if ((needsCatalog || scanPhotos) && !options) {
             if (searching || recursive) delay(180)
-            index.load(vm.revision)
+            index.load(vm.revision, includeTrees = needsCatalog)
         }
+    }
+    val photoPages by key(index, supplement) {
+        produceState(emptyList<CatalogPage>()) {
+            if (supplement) {
+                combine(index.pages.take(1 + roots.size)) { it.toList() }
+                    .filter { batch -> batch.none { it.loading } }
+                    .collect { value = it }
+            }
+        }
+    }
+    val eligible by key(access, manager, roots.map { it.id }) {
+        produceState(emptyList<Item>(), media, photoPages, changedEntries) {
+            value = withContext(Dispatchers.Default) { uniquePhotos(media, photoPages, changedEntries) }
+        }
+    }
+    val created = prefs[albumNames].orEmpty()
+    val gallery by key(access, manager) {
+        produceState(remember { PhotoIndex() }, eligible, memos, created) {
+            value = withContext(Dispatchers.Default) { PhotoIndex(eligible, memos, created) }
+        }
+    }
+    LaunchedEffect(filter, gallery, photoPages, loading) {
+        val selected = filter
+        if (!loading && selected.startsWith("album:") && gallery.items(selected).isEmpty() &&
+            withContext(Dispatchers.Default) { confirmedMissing(selected, photoPages) } &&
+            selected == filter
+        ) chooseCollection("All")
     }
     fun refreshCategory() {
         vm.folderRevision.update { it + 1 }
         vm.resume()
     }
-    if (tab == 1 || tab == 4)
-        DisposableEffect(ctx, vm) {
-            // Mounted-volume grants can change without pausing the activity.
-            val watcher =
-                object : BroadcastReceiver() {
-                    override fun onReceive(context: Context, intent: Intent) {
-                        fileMenu = null
-                        stopSelection()
-                        refreshCategory()
-                    }
+    DisposableEffect(ctx, vm) {
+        // Mounted-volume grants can change without pausing the activity.
+        val watcher =
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    fileMenu = null
+                    stopSelection()
+                    vm.cards.value = emptySet()
+                    refreshCategory()
                 }
-            val storageEvents =
-                IntentFilter().apply {
-                    addAction(Intent.ACTION_MEDIA_UNMOUNTED)
-                    addAction(Intent.ACTION_MEDIA_MOUNTED)
-                    addAction(Intent.ACTION_MEDIA_BAD_REMOVAL)
-                    addDataScheme("file")
-                }
-            androidx.core.content.ContextCompat.registerReceiver(
-                ctx,
-                watcher,
-                storageEvents,
-                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
-            )
-            onDispose { ctx.unregisterReceiver(watcher) }
-        }
+            }
+        val storageEvents =
+            IntentFilter().apply {
+                addAction(Intent.ACTION_MEDIA_UNMOUNTED)
+                addAction(Intent.ACTION_MEDIA_MOUNTED)
+                addAction(Intent.ACTION_MEDIA_BAD_REMOVAL)
+                addDataScheme("file")
+            }
+        androidx.core.content.ContextCompat.registerReceiver(
+            ctx,
+            watcher,
+            storageEvents,
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        onDispose { ctx.unregisterReceiver(watcher) }
+    }
     // Retain the category viewer through inventory refreshes after the system
     // destination picker. Dropping it here would also drop a verified move prompt.
     var viewing by remember(manager, access, saved) { mutableStateOf<ViewerOrder?>(null) }
@@ -338,32 +385,25 @@ fun Home(vm: Library) {
         if (filesHome)
             recentHome =
                 withContext(Dispatchers.Default) {
-                    fileViews.recent(
-                        media,
-                        pages,
-                        hidden,
-                        changedEntries,
-                        synchronized(openedTimes) { openedTimes.toMap() },
-                        false,
-                    )
+                    fileViews.recent(media, pages, hidden, changedEntries, preview = true).files
                 }
     }
     var sourceFolder by rememberSaveable(hub) { mutableStateOf("") }
-    val filteredCategory = browsing && hub != "Recent"
     var pendingListing by
-        remember(hub, filteredCategory, index) { mutableStateOf<FolderListing?>(null) }
-    LaunchedEffect(hub, filteredCategory, index, media, pages, hidden, changedEntries, sort) {
-        if (filteredCategory)
+        remember(hub, browsing, index, hidden) { mutableStateOf<FolderListing?>(null) }
+    LaunchedEffect(hub, browsing, index, media, pages, hidden, changedEntries, sort) {
+        if (browsing)
             pendingListing =
                 withContext(Dispatchers.Default) {
-                    fileViews.category(media, pages, hidden, changedEntries, hub, sort)
+                    if (hub == "Recent") fileViews.recent(media, pages, hidden, changedEntries)
+                    else fileViews.category(media, pages, hidden, changedEntries, hub, sort)
                 }
     }
     val listing = pendingListing ?: remember { FolderListing() }
     val chosenFolder = listing.selected(sourceFolder)
-    LaunchedEffect(listing, hidden, filteredCategory, pages.any { it.loading }) {
+    LaunchedEffect(listing, hidden, browsing, pages.any { it.loading }) {
         if (
-            filteredCategory &&
+            browsing &&
                 pendingListing != null &&
                 chosenFolder != sourceFolder &&
                 pages.none { it.loading }
@@ -373,7 +413,7 @@ fun Home(vm: Library) {
             stopSelection()
         }
     }
-    var folderRows by remember(hub, crumbs, hidden, index) { mutableStateOf<List<Item>?>(null) }
+    var folderRows by remember(hub, crumbs, hidden, index, category) { mutableStateOf<List<Item>?>(null) }
     LaunchedEffect(
         hub,
         crumbs,
@@ -384,28 +424,21 @@ fun Home(vm: Library) {
         category,
         sort,
         if (category == "Favorites") memos else null,
-        if (hub == "Recent") media else null,
-        if (hub == "Recent") pages else null,
+        if (folderCategory) pages else null,
+        if (folderCategory) media else null,
         changedEntries,
     ) {
-        if (tab == 1 && !filesHome && !filteredCategory)
+        if (tab == 1 && !filesHome && !browsing)
             folderRows =
                 withContext(Dispatchers.Default) {
-                    if (hub == "Recent")
-                        fileViews.recent(
-                            media,
-                            pages,
-                            hidden,
-                            changedEntries,
-                            synchronized(openedTimes) { openedTimes.toMap() },
-                            true,
-                        )
-                    else if (!hidden && crumbs.any { it.startsWith(".") }) emptyList()
-                    else
-                        files
+                    if (!hidden && crumbs.any { it.startsWith(".") }) emptyList()
+                    else {
+                        val policy = if (folderCategory)
+                            DiscoveryPolicy(media, pages + CatalogPage(files)) else null
+                        val selected = files
                             .filter {
                                 ensureActive()
-                                fileVisible(it, hidden) &&
+                                (policy?.accepts(it, hidden) ?: fileVisible(it, hidden)) &&
                                     (category == "All" ||
                                         fileCategory(
                                             it,
@@ -414,14 +447,15 @@ fun Home(vm: Library) {
                                                 memos[it.uri]?.favorite == true,
                                         ))
                             }
-                            .sortedWith(sort)
+                        if (datedFiles) recentFiles(selected) else selected.sortedWith(sort)
+                    }
                 }
     }
     val fileRows =
         when {
             tab != 1 -> emptyList()
             filesHome -> recentHome
-            filteredCategory -> pendingListing?.rows(chosenFolder)
+            browsing -> pendingListing?.rows(chosenFolder)
             else -> folderRows
         }
     var matching by remember(index, hub, crumbs, chosenFolder, hidden, folderSearch, fileRows) {
@@ -453,96 +487,58 @@ fun Home(vm: Library) {
             }
         }
     }
-    val otherRows by
-        produceState(
-            emptyList<Item>(),
-            tab,
-            media,
-            files,
-            query,
-            filter,
-            sort,
-            memos,
-            copies,
-            hidden,
-            crumbs,
-        ) {
-            if (tab == 1 || searching) return@produceState
-            value =
-                withContext(Dispatchers.Default) {
-                    val accessible =
-                        if (tab == 0 || tab == 2 || (tab == 1 && (browsing || filesHome)))
-                            emptyList()
-                        else if (!hidden && crumbs.any { it.startsWith(".") }) emptyList()
-                        else files.filter { fileVisible(it, hidden) }
-                    val all =
-                        if (tab < 3) media
-                        else {
-                            val searchable =
-                                if (tab == 4) media.filter { fileVisible(it, hidden) } else media
-                            if (accessible.isEmpty()) searchable
-                            else (searchable + accessible).distinctBy(Item::uri)
-                        }
-                    when (tab) {
-                        0 ->
-                            if (filter == "All") media
-                            else
-                                media.filter { i ->
-                                    when (filter) {
-                                        "All" -> true
-                                        "Favorites" -> memos[i.uri]?.favorite == true
-                                        "Videos" -> i.type.startsWith("video")
-                                        "Screenshots" -> i.screenshot
-                                        "Recently added" ->
-                                            i.time > System.currentTimeMillis() - 7L * 86400000
-                                        else ->
-                                            when {
-                                                filter.startsWith("Year ") ->
-                                                    i.date.year.toString() ==
-                                                        filter.removePrefix("Year ")
-                                                filter.startsWith("Month ") ->
-                                                    java.time.YearMonth.from(i.date).toString() ==
-                                                        filter.removePrefix("Month ")
-                                                else ->
-                                                    sourceAlbum(i) == filter ||
-                                                        memos[i.uri]?.album == filter
-                                            }
-                                    }
-                                }
-                        2 -> media.filter { it.screenshot }
-                        3 ->
-                            copies
-                                ?: all.filter {
-                                        !it.folder &&
-                                            (it.bytes >= LARGE_FILE ||
-                                                (it.screenshot &&
-                                                    it.time <
-                                                        System.currentTimeMillis() - 7776000000L))
-                                    }
-                                    .sortedByDescending { it.bytes }
-                        else -> all.sortedWith(sort)
-                    }
-                }
+    // Keep a completed blank Search snapshot across tab transitions. Do not let a
+    // late Space worker publish into Search or sort the same rows on every return.
+    var searchLanding by remember(media, sort, access, hidden) { mutableStateOf<List<Item>?>(null) }
+    LaunchedEffect(tab, searching, media, sort, access, hidden) {
+        if (tab == 4 && !searching && searchLanding == null) {
+            val snapshot = media
+            searchLanding = withContext(Dispatchers.Default) {
+                snapshot.filter { fileVisible(it, hidden) }.sortedWith(sort)
+            }
         }
+    }
+    val otherRows by key(tab, access) {
+        produceState(emptyList<Item>(), media, files, copies, hidden, crumbs) {
+            if (tab != 2 && tab != 3) return@produceState
+            value = withContext(Dispatchers.Default) {
+                if (tab == 2) media.filter { it.screenshot }
+                else {
+                    val accessible = if (!hidden && crumbs.any { it.startsWith(".") }) emptyList()
+                        else files.filter { fileVisible(it, hidden) }
+                    val all = if (accessible.isEmpty()) media else (media + accessible).distinctBy(Item::uri)
+                    copies ?: all.filter {
+                        !it.folder && (it.bytes >= LARGE_FILE ||
+                            (it.screenshot && it.time < System.currentTimeMillis() - 7776000000L))
+                    }.sortedByDescending { it.bytes }
+                }
+            }
+        }
+    }
     // Lazy content and action callbacks must observe the same, current snapshot,
     // including when Recent and a category contain the same file URIs.
-    val rows by
+    val rows by key(tab, hub) {
         rememberUpdatedState(
-            if (searching) hits.orEmpty()
+            if (tab == 0) gallery.items(filter)
+            else if (searching) hits.orEmpty()
+            else if (tab == 4) searchLanding.orEmpty()
             else if (tab != 1) otherRows
             else if (folderSearch.isEmpty()) fileRows.orEmpty() else matching
         )
-    val otherGroups by
+    }
+    val otherGroups by key(tab, hub, category, chosenFolder, folderSearch, filter, hidden) {
         produceState(
             emptyList<Pair<String, List<Item>>>(),
-            if (tab == 1 || tab == 4) null else rows,
+            if ((tab == 1 && !datedFiles) || tab == 4) null else rows,
+            hub,
             grouping,
             tab,
         ) {
-            if (tab == 1 || tab == 4) return@produceState
+            if ((tab == 1 && !datedFiles) || tab == 4) return@produceState
             value =
                 withContext(Dispatchers.Default) {
-                    if (tab != 0 && tab != 2) listOf("" to rows)
+                    if (tab == 1) recentGroups(rows)
+                    else if (tab != 0 && tab != 2) listOf("" to rows)
                     else {
                         val formatter =
                             java.time.format.DateTimeFormatter.ofPattern(
@@ -570,10 +566,11 @@ fun Home(vm: Library) {
                     }
                 }
         }
-    // Files never has date headers. Publish a single coherent list without a
-    // second dispatcher round trip or a frame showing the previous directory.
-    val grouped by
-        rememberUpdatedState(if (tab == 1 || tab == 4) remember(rows) { listOf("" to rows) } else otherGroups)
+    }
+    // Pass the actual list snapshot into the grid, including the flat Search view.
+    val grouped by rememberUpdatedState(
+        if ((tab == 1 && !datedFiles) || tab == 4) listOf("" to rows) else otherGroups
+    )
     // Read only the count on each drag frame. Resolve rows on demand for batch actions.
     fun selection() = rows.filter { it.uri in chosen }
     val nonVisual =
@@ -592,29 +589,34 @@ fun Home(vm: Library) {
     fun up() = vm.runIO { vm.browse(vm.path.dropLast(1)) }
     BackHandler((tab != 0 || options) && !selecting) {
         if (options) options = false
-        else if (browsing) hub = "" else if (tab == 1 && vm.path.isNotEmpty()) up() else tab = 0
+        else if (browsing) hub = "" else if (tab == 1 && vm.path.isNotEmpty()) up() else selectedTab = 0
     }
-    CompositionLocalProvider(LocalQuality provides quality, LocalReduce provides reduced) {
-        MaterialTheme(colorScheme = colors) {
-            var shared by rememberSaveable {
-                mutableStateOf(ctx.intent.action == Intent.ACTION_SEND)
+    var shared by rememberSaveable {
+        mutableStateOf(ctx.intent.action == Intent.ACTION_SEND)
+    }
+    LaunchedEffect(ctx.audioRequest) {
+        if (ctx.audioRequest > 0 && !vault)
+            AudioDeck.current?.item?.let { song ->
+                viewing = ViewerOrder.start(song, listOf(song))
+                controls.value = true
+                origin = null
+                playback.clear()
+                opened = song.uri
             }
+    }
+    val categoryState = rememberLazyGridState()
+    val directoryStates = remember { android.util.LruCache<String, LazyGridState>(12) }
+    val movement = dockMovement(tab, reduced)
+    // Switching between tabs with the same items must still install the destination
+    // layout. Keep scroll states, launch effects and dock motion above this boundary.
+    key(tab) {
+        PrismTheme(colors, quality, reduced, cards) {
             if (shared)
                 SharedImage(ctx.intent, vm) {
                     shared = false
                     ctx.intent = Intent()
-                    tab = 2
+                    selectedTab = 2
                 }
-            LaunchedEffect(ctx.audioRequest) {
-                if (ctx.audioRequest > 0 && !vault)
-                    AudioDeck.current?.item?.let { song ->
-                        viewing = ViewerOrder.start(song, listOf(song))
-                        controls.value = true
-                        origin = null
-                        playback.clear()
-                        opened = song.uri
-                    }
-            }
             val open =
                 remember(opened, media, files, hidden, rows, viewing) {
                     opened?.let { id ->
@@ -625,8 +627,6 @@ fun Home(vm: Library) {
                     }
                 }
             LaunchedEffect(loading, open, opened) { if (!loading && open == null) opened = null }
-            val categoryState = rememberLazyGridState()
-            val directoryStates = remember { android.util.LruCache<String, LazyGridState>(12) }
             val active =
                 when {
                     browsing -> categoryState
@@ -645,7 +645,7 @@ fun Home(vm: Library) {
             DisposableEffect(returning, options, opened, bin, hub, grouping, crumbs) {
                 onDispose { returning.cancel() }
             }
-            val list = tab >= 3 || tab == 1 && get("Files") == 0
+            val list = tab >= 3 || tab == 1 && (filesHome || get("Files") == 0)
             val geometry = remember { mutableMapOf<String, LayoutCoordinates>() }
             fun launch(i: Item) {
                 if (i.folder) {
@@ -655,16 +655,11 @@ fun Home(vm: Library) {
                         folderSearch = ""
                         category = "All"
                     }
-                    tab = 1
+                    selectedTab = 1
                     if (fromSearch && !i.direct && i.parent.isNotEmpty() && i.parent != vm.path.lastOrNull()?.uri?.toString())
                         vm.runIO { vm.openShortcut(treeShortcut(i, pages)) }
                     else vm.enter(i)
                 } else {
-                    synchronized(openedTimes) {
-                        openedTimes.remove(i.uri)
-                        openedTimes[i.uri] = System.currentTimeMillis()
-                        if (openedTimes.size > 128) openedTimes.remove(openedTimes.keys.first())
-                    }
                     viewing = ViewerOrder.start(i, rows)
                     controls.value = true
                     origin = geometry[i.uri]?.takeIf { it.isAttached }?.boundsInRoot()
@@ -798,7 +793,7 @@ fun Home(vm: Library) {
                                 },
                             )
                         else {
-                            key(tab) {
+                            key(tab, hub, active) {
                                 LazyVerticalGrid(
                                     GridCells.Fixed(columns),
                                     modifier =
@@ -837,7 +832,7 @@ fun Home(vm: Library) {
                                                         action = ::refreshCategory,
                                                     )
                                                 }
-                                            if (filteredCategory)
+                                            if (browsing)
                                                 androidx.compose.runtime.key(hub) {
                                                     FolderTabs(listing.tabs, chosenFolder) { next ->
                                                         if (next != chosenFolder) {
@@ -928,9 +923,9 @@ fun Home(vm: Library) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Heading(filter, Modifier.weight(1f))
+                                                    Heading(gallery.title(filter), Modifier.weight(1f), maxLines = 1)
                                                     Tool("Clear collection", Icons.Default.Close) {
-                                                        filter = "All"
+                                                        chooseCollection("All")
                                                     }
                                                 }
                                             }
@@ -1050,7 +1045,13 @@ fun Home(vm: Library) {
                                     grouped.forEach { (label, group) ->
                                         if (label.isNotEmpty())
                                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                                Heading(label, Modifier.padding(start = 16.dp))
+                                                GroupHeading(label, group, chosen) {
+                                                    haptic()
+                                                    androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                                                        toggleGroup(group, chosen)
+                                                        selecting = chosen.isNotEmpty()
+                                                    }
+                                                }
                                             }
                                         items(
                                             group,
@@ -1127,6 +1128,26 @@ fun Home(vm: Library) {
                             }
                         }
                     }
+                    if (open == null && !options && !bin && !vault && popup.isEmpty() &&
+                        !filesHome && rows.size > 1
+                    ) {
+                        val labels = remember(grouped) { GroupIndex(grouped) }
+                        val top = headerSpace()
+                        Box(Modifier.matchParentSize().windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+                        )) {
+                            FastScroll(active, top, barPadding) { index ->
+                                labels.item(index)?.let { i ->
+                                    when {
+                                        tab == 0 || tab == 2 -> monthLabel(i.time)
+                                        datedFiles -> monthLabel(i.recentTime())
+                                        tab == 3 -> sizeLabel(i.bytes)
+                                        else -> scrollLabel(i, sort.field)
+                                    }
+                                }.orEmpty()
+                            }
+                        }
+                    }
                     if (open == null && !bin)
                         CompositionLocalProvider(
                             LocalScene provides if (quality != 2) layer else null
@@ -1180,10 +1201,10 @@ fun Home(vm: Library) {
                                                 grouping = it
                                                 scope.launch { active.scrollToItem(0) }
                                             }
-                                        Dock(tab) { n ->
+                                        Dock(tab, movement) { n ->
                                             haptic()
                                             if (tab == n) returning.start(reduced)
-                                            tab = n
+                                            selectedTab = n
                                             options = false
                                         }
                                     }
@@ -1201,7 +1222,7 @@ fun Home(vm: Library) {
                                         {
                                             haptic()
                                             chosen.clear()
-                                            if (!every) rows.forEach { chosen[it.uri] = Unit }
+                                            if (!every) chosen.putAll(rows.associate { it.uri to Unit })
                                         },
                                         ::share,
                                         { updateBatch(selection()) },
@@ -1256,13 +1277,11 @@ fun Home(vm: Library) {
                                 CollectionsPopup(
                                     popup == "Collections",
                                     barPadding,
-                                    media,
-                                    memos,
-                                    prefs[albumNames].orEmpty(),
+                                    gallery,
                                     filter,
                                     { popup = "" },
                                 ) { label ->
-                                    filter = label
+                                    chooseCollection(label)
                                     popup = ""
                                     scope.launch { active.scrollToItem(0) }
                                 }
@@ -1317,7 +1336,7 @@ fun Home(vm: Library) {
                                             ActionRow("Search all files", Icons.Default.Search) {
                                                 clear()
                                                 query = folderSearch
-                                                tab = 4
+                                                selectedTab = 4
                                             }
                                             if (crumbs.isNotEmpty())
                                                 ActionRow("New folder", Icons.Default.Add) {
@@ -1450,7 +1469,7 @@ fun Home(vm: Library) {
                 }
                 stopSelection()
             }
-            TransferHost(vm, loader) { moved ->
+            TransferHost(vm, loader, gallery.all) { moved ->
                 stopSelection()
                 if (moved) {
                     opened = null
@@ -1468,6 +1487,18 @@ fun Home(vm: Library) {
                     containerColor = palette.surface,
                 )
         }
+    }
+}
+
+@Composable
+private fun PrismTheme(
+    colors: ColorScheme, quality: Int, reduced: Boolean, cards: Set<String>,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(
+        LocalQuality provides quality, LocalReduce provides reduced, LocalCards provides cards,
+    ) {
+        MaterialTheme(colorScheme = colors, content = content)
     }
 }
 
@@ -1502,6 +1533,7 @@ fun LifecycleResumeEffectCompat(vm: Library) {
                 }
             }
         try {
+            resolver.registerContentObserver(MediaStore.Files.getContentUri("external"), true, watcher)
             resolver.registerContentObserver(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 true,

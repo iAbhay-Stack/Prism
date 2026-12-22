@@ -1,4 +1,4 @@
-# Prism 1.0.0 (18) third-party notices
+# Prism 1.1.0 (22) third-party notices
 
 Original Prism code and Glass Bloom artwork are covered by the MIT license in
 LICENSE and assets/PRISM-MIT.txt. Third-party code, icons and data remain under

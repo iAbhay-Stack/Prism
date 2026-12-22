@@ -42,7 +42,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.update
 
 @Composable
-internal fun TransferHost(vm: Library, loader: ImageLoader, finished: (Boolean) -> Unit) {
+internal fun TransferHost(vm: Library, loader: ImageLoader, photos: List<Item>, finished: (Boolean) -> Unit) {
     val actions = vm.actions
     val request by actions.request.collectAsStateWithLifecycle()
     val meter by actions.progress.collectAsStateWithLifecycle()
@@ -177,7 +177,7 @@ internal fun TransferHost(vm: Library, loader: ImageLoader, finished: (Boolean) 
                 )
             }
         }
-    } else request?.let { r -> key(r) { Picker(vm, loader, r) } }
+    } else request?.let { r -> key(r) { Picker(vm, loader, r, photos) } }
 }
 
 private fun displayLocation(location: String): String {
@@ -243,11 +243,10 @@ private data class FolderPage(
 private data class Target(val dir: Item, val newName: String?)
 
 @Composable
-private fun Picker(vm: Library, loader: ImageLoader, request: Picking) {
+private fun Picker(vm: Library, loader: ImageLoader, request: Picking, photos: List<Item>) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val actions = vm.actions
-    val photos by vm.photos.collectAsStateWithLifecycle()
     val files by vm.files.collectAsStateWithLifecycle()
     val notes by vm.memos.collectAsStateWithLifecycle()
     val prefs by app.settings.data.collectAsStateWithLifecycle(emptyPreferences())
@@ -273,7 +272,7 @@ private fun Picker(vm: Library, loader: ImageLoader, request: Picking) {
     val virtual = mode == Method.Add
     val physical = mode != Method.Add
     val content by
-        produceState<List<Album>?>(null, physical, photos, files, notes, prefs, browsing) {
+        produceState<List<AlbumDestination>?>(null, physical, photos, files, notes, prefs, browsing) {
             value = null
             if (!browsing)
                 value =
@@ -283,7 +282,7 @@ private fun Picker(vm: Library, loader: ImageLoader, request: Picking) {
                             notes,
                             prefs[albumNames].orEmpty(),
                             physical,
-                        )
+                        ).let(::albumDestinations)
                     }
         }
     var page by remember(hidden, path, disks, saved, revision, browsing, prefs) {
@@ -411,6 +410,7 @@ private fun Picker(vm: Library, loader: ImageLoader, request: Picking) {
                 vm.message.value = "System storage picker unavailable"
             }
     }
+    var confirming by remember(content, mode, disks, hidden) { mutableStateOf<AlbumDestination?>(null) }
     fun pick(a: Album) {
         if (waiting) return
         if (a.folder == null) actions.add(selected, a.name)
@@ -421,7 +421,7 @@ private fun Picker(vm: Library, loader: ImageLoader, request: Picking) {
                     withContext(Dispatchers.IO) {
                         runCatching {
                                 store.directory(a.folder, saved.map { it.second })?.takeIf {
-                                    store.allowed(it)
+                                    it.place() == a.folder && store.allowed(it)
                                 }
                             }
                             .getOrNull()
@@ -451,8 +451,10 @@ private fun Picker(vm: Library, loader: ImageLoader, request: Picking) {
             if (browsing) {
                 val currentPage = page
                 key(current?.uri.orEmpty()) {
+                    val scroll = rememberLazyListState()
                     LazyColumn(
                         Modifier.fillMaxSize().then(draw),
+                        state = scroll,
                         contentPadding = padding,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -501,20 +503,15 @@ private fun Picker(vm: Library, loader: ImageLoader, request: Picking) {
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
                                     FolderMark(Modifier.size(42.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(dir.name, fontWeight = FontWeight.SemiBold)
-                                        if (current == null)
-                                            Text(
-                                                displayLocation(dir.place()),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                    }
+                                    AlbumName(dir.name, dir.location, Modifier.weight(1f), FontWeight.SemiBold)
                                 }
                             }
                         }
                     }
+                    if (currentPage != null && currentPage.folders.size > 1)
+                        FastScroll(scroll, top, bottom) { n ->
+                            initial(currentPage.folders.getOrNull((n - 1).coerceAtLeast(0))?.name.orEmpty())
+                        }
                 }
                 Pane(
                     Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp),
@@ -537,9 +534,11 @@ private fun Picker(vm: Library, loader: ImageLoader, request: Picking) {
             } else {
                 val entries = content
                 key(physical) {
+                    val scroll = rememberLazyGridState()
                     LazyVerticalGrid(
                         GridCells.Fixed(2),
                         Modifier.fillMaxSize().then(draw),
+                        state = scroll,
                         contentPadding = padding,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -580,9 +579,18 @@ private fun Picker(vm: Library, loader: ImageLoader, request: Picking) {
                                 }
                             }
                         else
-                            items(entries, key = { it.folder ?: it.name }) { a ->
-                                AlbumCard(a, loader) { pick(a) }
+                            items(entries, key = { it.id }) { destination ->
+                                AlbumCard(destination, loader) {
+                                    if (!waiting) {
+                                        val only = destination.resolve(null)
+                                        if (only != null && only.destinationHint == null) pick(only)
+                                        else confirming = destination
+                                    }
+                                }
                             }
+                    }
+                    if (entries != null && entries.size > 1) FastScroll(scroll, top, bottom) { n ->
+                        initial(entries.getOrNull((n - 1).coerceAtLeast(0))?.name.orEmpty())
                     }
                 }
             }
@@ -644,6 +652,12 @@ private fun Picker(vm: Library, loader: ImageLoader, request: Picking) {
             }
         }
     }
+    confirming?.let { destination ->
+        ConfirmDestination(destination, mode, { confirming = null }) { choice ->
+            confirming = null
+            pick(choice)
+        }
+    }
     if (naming) {
         val names =
             if (browsing) page?.folders.orEmpty().map { it.name }
@@ -685,7 +699,62 @@ private fun Picker(vm: Library, loader: ImageLoader, request: Picking) {
 }
 
 @Composable
-private fun AlbumCard(album: Album, loader: ImageLoader, pick: () -> Unit) {
+private fun ConfirmDestination(
+    destination: AlbumDestination,
+    mode: Method,
+    close: () -> Unit,
+    pick: (Album) -> Unit,
+) {
+    var selected by remember(destination) { mutableStateOf<String?>(null) }
+    val choice = destination.resolve(selected)
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(if (destination.members.size > 1) "Choose Camera folder" else "Confirm folder") },
+        text = {
+            if (destination.members.size > 1) {
+                LazyColumn(Modifier.heightIn(max = 320.dp).selectableGroup()) {
+                    items(destination.members, key = { requireNotNull(it.folder) }) { folder ->
+                        val checked = selected == folder.folder
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                .selectable(checked, role = Role.RadioButton) { selected = folder.folder }
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            RadioButton(checked, onClick = null)
+                            Column(Modifier.weight(1f)) {
+                                Text("${folder.destinationHint} › ${folder.name}", fontWeight = FontWeight.Medium)
+                                Text(folder.label, style = MaterialTheme.typography.bodySmall)
+                            }
+                            folder.folder?.let { CardBadge(it) }
+                        }
+                    }
+                }
+            } else if (choice != null) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(requireNotNull(choice.destinationHint))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(choice.name, Modifier.weight(1f, fill = false), fontWeight = FontWeight.Bold)
+                        choice.folder?.let { CardBadge(it) }
+                    }
+                    Text(choice.label, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = choice != null, onClick = { choice?.let(pick) }) {
+                Text(if (mode == Method.Move) "Move here" else "Copy here")
+            }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+        containerColor = palette.surface,
+        shape = glassShape,
+    )
+}
+
+@Composable
+private fun AlbumCard(album: AlbumDestination, loader: ImageLoader, pick: () -> Unit) {
     val ctx = LocalContext.current
     Column(Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = pick)) {
         Box(
@@ -717,26 +786,16 @@ private fun AlbumCard(album: Album, loader: ImageLoader, pick: () -> Unit) {
             }
         }
         Column(Modifier.padding(horizontal = 7.dp, vertical = 7.dp)) {
-            Text(
-                album.name,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            AlbumName(album.name, album.badgeLocation, Modifier.fillMaxWidth(), FontWeight.Bold)
+            album.displayHint(LocalCards.current)?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = palette.primary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             Text(
                 album.label,
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.onSurfaceVariant,
             )
-            album.folder?.let {
-                Text(
-                    displayLocation(it.substringBeforeLast('/', it.substringBefore(':') + ":")),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.primary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }

@@ -52,10 +52,10 @@ class FileFiltersTest {
         val edits = mapOf(incoming.location to incoming)
         for (hidden in listOf(false, true, false)) {
             val rows = categoryItems(listOf(dotted), pages, hidden, "Recent", edits)
-            assertEquals(if (hidden) 7 else 1, rows.size)
-            assertEquals(rows.size, recentFiles(rows, emptyMap()).size)
-            assertEquals(hidden, rows.any { it.name == ".nomedia" })
-            assertEquals(hidden, rows.any { it.name == "x.jpg" })
+            assertEquals(if (hidden) 5 else 1, rows.size)
+            assertEquals(rows.size, recentFiles(rows).size)
+            assertFalse(rows.any { it.name == ".nomedia" })
+            assertFalse(rows.any { it.name == "x.jpg" })
             assertEquals(
                 hidden,
                 fileVisible(file("primary:Download/.thumbnails").copy(folder = true), hidden),

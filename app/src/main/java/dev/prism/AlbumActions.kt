@@ -29,18 +29,65 @@ internal data class Album(
     val photos: Int,
     val videos: Int,
     val folder: String? = null,
+    val destinationHint: String? = null,
 ) {
     val count
         get() = photos + videos
 
-    val label
-        get() =
-            listOfNotNull(
-                    if (photos > 0) "$photos " + if (photos == 1) "photo" else "photos" else null,
-                    if (videos > 0) "$videos " + if (videos == 1) "video" else "videos" else null,
-                )
-                .joinToString(" · ")
-                .ifBlank { "Empty" }
+    val label get() = mediaCountLabel(photos, videos)
+}
+
+private fun mediaCountLabel(photos: Int, videos: Int) =
+    listOfNotNull(
+        if (photos > 0) "$photos " + if (photos == 1) "photo" else "photos" else null,
+        if (videos > 0) "$videos " + if (videos == 1) "video" else "videos" else null,
+    ).joinToString(" · ").ifBlank { "Empty" }
+
+// A tile is a presentation of possible targets, never a writable folder itself.
+internal class AlbumDestination(
+    val id: String,
+    val name: String,
+    val members: List<Album>,
+    val badgeLocation: String?,
+    val hint: String?,
+) {
+    val cover = members.mapNotNull { it.cover }.maxByOrNull { it.time }
+    val label = mediaCountLabel(members.sumOf { it.photos }, members.sumOf { it.videos })
+
+    fun displayHint(cards: Set<String>): String? {
+        if (hint != null || !id.startsWith("album:")) return hint
+        val location = requireNotNull(badgeLocation)
+        return if (location == "external_primary:" || onCard(location, cards)) null else "External storage"
+    }
+
+    fun resolve(selected: String?): Album? =
+        if (selected == null) members.singleOrNull()
+        else members.singleOrNull { it.folder == selected }
+}
+
+// Code 21 already resolves physical paths and their labels. Only Camera needs
+// a combined transfer tile. Keep virtual albums and all other folders separate.
+internal fun albumDestinations(entries: List<Album>): List<AlbumDestination> {
+    val groups = entries.groupBy { album ->
+        val key = album.folder
+        when {
+            key == null -> "custom:" + album.name
+            album.name.equals("Camera", ignoreCase = true) -> folderCollection(key)
+            else -> "folder:$key"
+        }
+    }
+    val cameras = groups.keys.filter { it.startsWith("album:") }
+    val hints = driveHints(cameras.map { it.removePrefix("album:").substringBefore(':') })
+    return groups.map { (id, choices) ->
+        if (id.startsWith("album:")) {
+            val volume = id.removePrefix("album:").substringBefore(':')
+            AlbumDestination(id, collectionTitle(id), choices, "$volume:", hints[volume])
+        } else {
+            val album = choices.single()
+            AlbumDestination(id, album.name, choices, album.folder, album.destinationHint)
+        }
+    }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, AlbumDestination::name)
+        .thenBy { it.badgeLocation != "external_primary:" }.thenBy { it.id })
 }
 
 internal fun albums(
@@ -55,36 +102,57 @@ internal fun albums(
             groups.getOrPut(name) { mutableListOf() }
     }
     val seen = hashSetOf<String>()
+    val cameraUris = hashSetOf<String>()
     for (item in items) {
-        if (!item.visual || !seen.add(item.location.ifEmpty { item.uri })) continue
+        if (!item.visual || item.folder) continue
+        val identity = item.photoKey()
         val key =
             if (physical) {
                 if (
-                    ':' !in item.location ||
+                    ':' !in item.location || item.location.startsWith(':') ||
                         '|' in item.location ||
                         !visibleLocation(item.location, true)
                 )
                     continue
-                folderOf(item.location)
+                folderOf(identity)
             } else notes[item.uri]?.album?.takeIf { it.isNotBlank() } ?: continue
-        groups.getOrPut(key) { mutableListOf() }.add(item)
+        // The current selection may also be present in both the folder and gallery snapshots.
+        if (physical && item.uri.isNotBlank() && folderAlbumTitle(key).equals("Camera", true) &&
+            !cameraUris.add(key.substringBefore(':') + ":" + item.uri)) continue
+        if (seen.add(identity)) groups.getOrPut(key) { mutableListOf() }.add(item)
     }
-    return groups
+    val entries = groups
         .map { (key, list) ->
             val cover = list.maxByOrNull { it.time }
             val photos = list.count { it.image }
             Album(
-                if (physical)
-                    cover?.album?.takeIf { it.isNotBlank() }
-                        ?: key.substringAfterLast('/').substringAfter(':').ifBlank { "Storage" }
-                else key,
+                if (physical) folderAlbumTitle(key) else key,
                 cover,
                 photos,
                 list.size - photos,
                 if (physical) key else null,
             )
         }
-        .sortedBy { it.name.lowercase() }
+        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, Album::name).thenBy { it.folder ?: it.name })
+    if (!physical) return entries
+    // Expose each actual folder. A shared title never supplies a write destination.
+    val matches = entries.groupBy { it.name.lowercase() }
+    val hints = matches.mapValues { (_, choices) ->
+        driveHints(choices.map { requireNotNull(it.folder).substringBefore(':') })
+    }
+    return entries.map { entry ->
+        val name = entry.name.lowercase()
+        if (matches.getValue(name).size == 1) entry
+        else {
+            val key = requireNotNull(entry.folder)
+            val volume = key.substringBefore(':')
+            val drive = hints.getValue(name)[volume] ?:
+                if (volume == "external_primary") "Internal storage" else "External storage"
+            val parent = key.substringAfter(':').substringBeforeLast('/', "")
+            val context = if (parent.isEmpty()) drive else "$drive › " + parent.replace("/", " › ")
+            entry.copy(destinationHint = context)
+        }
+    }
 }
 
 internal fun nameProblem(text: String, names: Collection<String>, virtual: Boolean): String? {
@@ -344,29 +412,3 @@ internal fun sourceAlbum(i: Item): String =
     }
 
 internal val standardAlbums = listOf("All", "Favorites", "Videos", "Screenshots", "Recently added")
-
-internal fun albumCounts(
-    media: List<Item>,
-    notes: Map<String, Memo>,
-    now: Long = System.currentTimeMillis(),
-    saved: Set<String> = emptySet(),
-): Map<String, Int> {
-    val counts = standardAlbums.associateWithTo(linkedMapOf()) { 0 }
-    fun count(label: String) {
-        counts[label] = (counts[label] ?: 0) + 1
-    }
-    for (i in media) {
-        count("All")
-        val note = notes[i.uri]
-        if (note?.favorite == true) count("Favorites")
-        if (i.type.startsWith("video/")) count("Videos")
-        if (i.screenshot) count("Screenshots")
-        if (i.time > now - 7L * 86400000) count("Recently added")
-        val physical = sourceAlbum(i)
-        if (physical.isNotBlank() && physical !in standardAlbums) count(physical)
-        val custom = note?.album.orEmpty()
-        if (custom.isNotBlank() && custom != physical && custom !in standardAlbums) count(custom)
-    }
-    for (name in saved) if (name.isNotBlank()) counts.putIfAbsent(name, 0)
-    return counts
-}

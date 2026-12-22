@@ -1,4 +1,4 @@
-# Licenses and source for Prism 1.0.0 (18)
+# Licenses and source for Prism 1.1.0 (22)
 
 The [MIT grant](PRISM-MIT.txt) covers original Prism code and Glass Bloom artwork. Third-party components retain their own terms. See the [component inventory](COMPONENTS.md) and [notice index included in the APK](THIRD-PARTY-AS-SHIPPED.txt).
 
